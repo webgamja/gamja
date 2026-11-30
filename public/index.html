@@ -84,6 +84,10 @@
     <footer class="composer">
       <!-- AI 계정이 없을 때: 입력창 위 "더보기 → AI에서 연결하세요" 안내 (app.js renderAi) -->
       <div id="aiNotice" class="ai-notice hidden" data-no-i18n></div>
+      <!-- 그룹 방: 참여자가 쓰는 두뇌의 5시간 사용량이 80·85·90·95%를 넘을 때 경고 줄 (✕로 닫으면 다음 단계에서 다시) -->
+      <div id="usageWarn" class="usage-warn hidden" data-no-i18n></div>
+      <!-- 계정 칩 줄: 링(또는 경고 줄의 바꾸기)을 누르면 열린다. 키보드를 내리지 않고 계정을 바꾼다 -->
+      <div id="usageStrip" class="usage-strip hidden" data-no-i18n></div>
       <div id="composerBox" class="composer-box">
         <div id="interim" class="interim hidden"></div>
         <div id="attachments" class="attachments hidden"></div>
@@ -94,12 +98,10 @@
           <div id="mentionBar" class="mention-bar hidden" data-no-i18n></div>
           <textarea id="input" rows="1" placeholder="메시지 입력" enterkeyhint="send"></textarea>
           <div class="composer-actions">
-            <!-- 사용량 보기 켜고 끄기 (바늘 = 5시간 사용량). app.js usageView -->
-            <button id="usageBtn" class="cbtn usage-btn hidden" type="button" data-no-i18n><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 16.5a8 8 0 0 1 16 0"/><line class="g-needle" x1="12" y1="16.5" x2="12" y2="10"/><circle cx="12" cy="16.5" r="1.4" fill="currentColor" stroke="none"/></svg></button>
+            <!-- 사용량 링 (5시간 사용량만큼 차오르고 가운데 숫자). 1:1 방에서만, 글을 쓰기 시작해 버튼 줄이 아래로 내려가면 보인다. 누르면 계정 칩 줄. app.js paintUsage -->
+            <button id="usageBtn" class="cbtn usage-btn hidden" type="button" data-no-i18n><svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true"><circle class="ur-bg" cx="18" cy="18" r="14"/><circle class="ur-fg" cx="18" cy="18" r="14" pathLength="100" stroke-dasharray="0 100"/><text class="ur-num" x="18" y="18"></text></svg></button>
             <button id="micBtn" class="cbtn" title="받아쓰기" type="button">🎤</button>
             <button id="sendBtn" class="send-btn" type="button" title="전송" disabled>➤</button>
-            <!-- 사용량 보기 켜짐: 🎤·➤ 위를 덮는 [변경]. 같은 줄 안에 있어서 입력창 모양이 바뀌어도 늘 그 자리 -->
-            <button id="uvSwitch" class="uv-switch" type="button" data-no-i18n></button>
           </div>
         </div>
         <!-- ＋를 누르면 사진(갤러리)·파일 중에 고른다. 안드로이드는 accept가 없으면 파일 앱만 열려서 사진 칸을 따로 둔다 -->
@@ -112,10 +114,6 @@
         <input id="iosInput" type="file" multiple hidden accept="image/*,video/*,application/*,text/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.hwp,.hwpx,.zip,.csv,.txt,.md,.json">
         <!-- 파일 칸은 사진·영상 형식을 빼야 안드로이드에서 카메라·캠코더 없이 파일 앱이 바로 열리고, 아이폰도 사진 보관함 대신 파일 앱이 열린다 -->
         <input id="fileInput" type="file" multiple hidden accept="application/*,text/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.hwp,.hwpx,.zip,.csv,.txt,.md,.json">
-      </div>
-      <!-- 사용량 보기 켜짐: 입력창 대신 위(세션)·아래(주간) 두 줄 글자 + [변경](🎤·➤ 자리를 합친 크기, 입력창 버튼 줄 안에 있다). 게이지는 입력창의 그 버튼이 제자리에 그대로 남는다. 바탕색 두 줄은 켜고 끄기와 상관없이 늘 보인다 -->
-      <div id="usageView" class="usage-view hidden" data-no-i18n>
-        <div class="uv-rows"><span id="uvD"></span><span id="uvW"></span></div>
       </div>
     </footer>
   </section>
@@ -341,7 +339,7 @@
     <div class="settings-body">
       <h1 id="inviteH" class="ui-title"></h1>
       <p id="inviteNote" class="settings-note"></p>
-      <div id="inviteList" class="fr-list"></div>
+      <div id="inviteList"></div>
       <button id="inviteGo" class="settings-save" type="button" disabled></button>
     </div>
   </section>

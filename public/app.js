@@ -146,6 +146,7 @@
   let sessionId = null;
   let history = [];
   let runId = null;
+  let makerRoom = ''; // 지금 열어 둔 크루 만들기 도우미 방
   let abortCtl = null;
   // 더보기의 '답이 끝나면 소리로 읽어 줘요' 스위치를 뺐다. 예전에 켜 둔 앱 기본값은 끌 방법이 없어지므로 꺼 둔다 (방별 ⋯ 메뉴 설정은 그대로)
   if (store.get('cc:tts', false)) store.set('cc:tts', false);
@@ -715,14 +716,9 @@
       // 카톡 친구 목록처럼: 맨 위 감자 톡톡(내 프로필 자리) → ★ 자주 쓰는 크루 → 묶음별 제목 줄과 그 아래 크루 (접고 펼침)
       html += `<div class="fr-list">${rowHtml('')}</div>`;
       if (favs.length) html += `<div class="fr-sec"><span><i class="fr-star">${starSvg()}</i> 자주 쓰는 크루 ${favs.length}</span></div>${list(favs)}`;
-      const groups = [...GROUPS, GROUP_ETC];
-      const shut = getShut();
-      for (const g of groups) {
-        const names = projectList.filter((n) => crewGroup(n).id === g.id);
-        if (!names.length) continue;
-        html += `<button class="fr-grp" data-grp="${g.id}"><span>${escapeHtml(g.name)} ${names.length}</span><small>${shut[g.id] ? '▸' : '▾'}</small></button>`;
-        if (!shut[g.id]) html += list(names);
-      }
+      // 내 크루: 분야로 나누지 않고 이름의 가나다순으로 한 목록에 보여 준다
+      const mine = crewAbcSort(projectList);
+      if (mine.length) html += `<div class="fr-sec"><span>${escapeHtml(window.GAMJA_I18N.t('crew.mine'))} ${mine.length}</span></div>${list(mine)}`;
       // 크루 스토어 추천: 아직 안 가진 템플릿
       const rec = window.GAMJA_TEMPLATES.featuredFirst(AGENTS.filter((a) => a.id !== 'd-site' && !projectList.includes(a.folder))).slice(0, 8); // 홈페이지 개발 크루는 추천에서 뺀다 (묶음 목록에는 있음)
       if (rec.length) {
@@ -769,6 +765,7 @@
   }
   // name: 'crew' | 'chat' | 'more' | null(채팅방으로 들어가기)
   function showTab(name) {
+    if (tab === null && name !== null && makerLeaveGuard(() => showTab('crew'))) return; // 도우미 방에서 나가면 크루 탭으로 돌아간다
     navNote();
     const keepPanel = [homeEl, chatEl, settingsEl].find((el) => !el.classList.contains('hidden')); // 더보기로 갈 때 보던 탭 화면 (설정을 불러온 뒤에 바꾼다)
     // 감자알 업데이트로 새로고침을 미뤄 둔 채 채팅방에서 나가면: 쓰던 글을 임시저장하고 바로 새로고침한다
@@ -782,7 +779,6 @@
         return;
       }
     }
-    if (name !== null && uvOn) { uvOn = false; setUsageView(false); } // 채팅방을 나가면 사용량 보기를 끈다
     hideTabs();
     moreLoading = false;
     els.menu.classList.add('hidden');
@@ -980,6 +976,7 @@
     setRunning(false);
   }
   function selectProject(name) {
+    if (name !== project && makerLeaveGuard(() => selectProject(name))) return;
     navNote();
     if (!navRestoring) navDeadRooms.delete(name); // 직접 다시 연 방은 기록에서 다시 오갈 수 있다
     // 다른 방으로 옮길 때: 작업 중이어도 막지 않는다 (사진을 올리는 중일 때만 잠깐 기다린다)
@@ -1019,7 +1016,7 @@
     }
     if (t('#crewAddBtn') || t('[data-store]')) return openAgents();
     if (t('[data-import]')) return openAgents('__import', true); // 크루 탭에서 바로 연 화면: 뒤로 가면 크루 탭으로 돌아온다
-    if (t('[data-custom]')) { customIcon = '🙋'; return openAgents('__custom', true); }
+    if (t('[data-custom]')) return openMakeChoice(true);
     if (t('[data-trash]')) return openTrash();
   });
   homeBody.addEventListener('input', (e) => {
@@ -1431,6 +1428,7 @@
         '<button id="crewCheck" class="settings-ghost" type="button">확인하기</button>';
     } else if (agentView === '__preview' && pendingCrew) {
       const c = pendingCrew;
+      if (c.fromMaker) $('agentTitle').textContent = t('cm.previewTitle');
       const w = crewWarnings(c);
       agentBody.innerHTML =
         `<div class="crew-head"><span class="pick-icon">${escapeHtml(c.icon)}</span><span><b>${escapeHtml(c.name)}</b>` +
@@ -1441,7 +1439,7 @@
         '<h3>지침 전체</h3><pre class="crew-pre">' + escapeHtml(c.instructions) + '</pre>' +
         (c.examples.length ? '<h3>예시 문장</h3>' + c.examples.map((t) => `<p class="settings-note">• ${escapeHtml(t)}</p>`).join('') : '') +
         '<button id="crewAdd" class="settings-save" type="button">크루 추가하기</button>' +
-        '<button id="crewCancel" class="settings-ghost" type="button">취소</button>';
+        `<button id="crewCancel" class="settings-ghost" type="button">${escapeHtml(c.fromMaker ? t('cm.back') : '취소')}</button>`;
     } else if (String(agentView).startsWith('persona:')) {
       const ps = window.GAMJA_TEMPLATES.PERSONAS.find((x) => x.id === agentView.slice(8));
       if (!ps) { agentView = null; return renderAgents(); }
@@ -1577,6 +1575,10 @@
       obj = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
     } catch { throw new Error('코드가 깨져 있어요. 중간에 잘리지 않았는지 확인해 주세요.'); }
     if (!obj || obj.gamja !== 'crew' || obj.v !== 1) throw new Error('이 감자가 읽을 수 없는 형식이에요. 감자를 최신 버전으로 업데이트해 보세요.');
+    return crewFromObj(obj);
+  }
+  // 크루 코드·도우미 초안의 글을 다듬는다 (길이 제한, 눈에 안 보이는 글자 지우기). 지침이 없으면 오류
+  function crewFromObj(obj) {
     const str = (v, n) => (typeof v === 'string' ? v : '').slice(0, n);
     const raw = str(obj.instructions, 50000);
     const instructions = raw.replace(HIDDEN_CHARS, '');
@@ -1613,10 +1615,101 @@
     if (!c) return;
     if (runId) return alert('응답이 끝난 뒤에 크루를 추가할 수 있어요.');
     pendingCrew = null;
+    const maker = c.fromMaker && makerRoom === project ? makerRoom : '';
+    if (maker) makerRoom = ''; // 크루 탭으로 갈 때 "나갈까요?"를 묻지 않게
     await createAgent({
       folder: newCrewFolder(), instructions: c.instructions, tpl: 'crew',
       meta: { name: c.name, icon: c.icon, blurb: c.blurb, author: c.author, examples: c.examples },
     });
+    if (!maker) return;
+    if (tab === 'crew') deleteRoomNow(maker).catch(() => {}); // 크루를 추가했으면 도우미 방은 지운다
+    else makerRoom = maker; // 추가하지 못했으면 도우미 방에 그대로 남는다
+  }
+  // ---------- 💬 대화로 크루 만들기 ----------
+  // "크루 만들기"를 누르면 대화로 만들기 / 직접 적어서 만들기 중에 고른다
+  function openMakeChoice(direct) {
+    if (gsOpen) gsOpen.close(false);
+    const bg = document.createElement('div');
+    bg.className = 'gs-bg';
+    bg.innerHTML = '<div class="gs cm-gs" role="dialog" aria-modal="true"><h2></h2>' +
+      '<button class="cm-opt rec" type="button" data-cm="chat"><i>💬</i><span><b></b><em></em><small></small></span></button>' +
+      '<button class="cm-opt" type="button" data-cm="form"><i>✏️</i><span><b></b><small></small></span></button>' +
+      '<div class="gs-btns"><button class="gs-cancel" type="button"></button></div></div>';
+    bg.querySelector('h2').textContent = t('cm.title');
+    const [chat, form] = bg.querySelectorAll('.cm-opt');
+    chat.querySelector('b').textContent = t('cm.chat');
+    chat.querySelector('em').textContent = t('cm.rec');
+    chat.querySelector('small').textContent = t('cm.chatSub');
+    form.querySelector('b').textContent = t('cm.form');
+    form.querySelector('small').textContent = t('cm.formSub');
+    bg.querySelector('.gs-cancel').textContent = t('sheet.close');
+    const close = () => {
+      if (!bg.isConnected || bg.classList.contains('out')) return;
+      bg.classList.add('out');
+      setTimeout(() => bg.remove(), 160);
+      if (gsOpen && gsOpen.bg === bg) gsOpen = null;
+    };
+    bg.addEventListener('click', (e) => {
+      const o = e.target.closest('[data-cm]');
+      if (o) {
+        close();
+        if (o.dataset.cm === 'chat') return startCrewMaker();
+        customIcon = '🙋';
+        if (!agentEl.classList.contains('hidden')) { agentView = '__custom'; return renderAgents(); }
+        return openAgents('__custom', direct);
+      }
+      if (e.target === bg || e.target.closest('.gs-cancel')) close();
+    });
+    document.body.appendChild(bg);
+    gsOpen = { bg, close };
+  }
+  // 도우미 방에서 나갈 때: "처음부터 다시 해야 해요"라고 먼저 묻고, 나가면 방을 지운다 (가로챘으면 true)
+  function makerLeaveGuard(go) {
+    if (!makerRoom || project !== makerRoom || tab !== null) return false;
+    const room = makerRoom, T = window.GAMJA_I18N.t;
+    (async () => {
+      if (!(await gSheet({ title: T('cm.leaveTitle'), message: T('cm.leaveMsg'), ok: T('cm.leaveOk'), danger: true }))) { navNote(); return; }
+      makerRoom = '';
+      try { await deleteRoomNow(room); } catch (err) { toast(err.message); }
+      go();
+    })();
+    return true;
+  }
+  // 도우미 방: 감자쑥쑥 방에 도우미 표시를 달아 새로 연다. 도우미가 첫 질문을 먼저 건넨다
+  let makerBusy = false;
+  async function startCrewMaker() {
+    if (makerBusy) return;
+    makerBusy = true;
+    let r;
+    try { r = await api('/api/rooms', { crews: [''], brain: store.get('cc:lastBrain', 'claude'), maker: true, lang: window.GAMJA_I18N.lang }); }
+    catch (err) { return alert(err.message); }
+    finally { makerBusy = false; }
+    window.gaTrack('new_chat', { kind: 'maker' });
+    rememberRoomCrew(r.room, '');
+    const titles = getRoomTitles();
+    titles[r.room] = t('cm.roomTitle');
+    store.set('cc:roomTitle', titles);
+    agentEl.classList.add('hidden');
+    selectProject(r.room);
+  }
+  // 도우미 답변 안의 ```gamja-crew 블록(markdown.js가 빈 자리로 둔다)을 크루 카드로 채운다
+  function fillCrewDrafts(root, streaming) {
+    for (const slot of root.querySelectorAll('.crew-draft')) {
+      let c = null;
+      try { c = crewFromObj(JSON.parse(decodeURIComponent(slot.dataset.src || ''))); } catch { /* 쓰는 중이거나 깨진 초안 */ }
+      if (!c) { slot.className = 'crew-draft cd-wait'; slot.textContent = t(streaming ? 'cm.drafting' : 'cm.broken'); continue; }
+      let summary = [];
+      try { const o = JSON.parse(decodeURIComponent(slot.dataset.src)); summary = (Array.isArray(o.summary) ? o.summary : []).slice(0, 6).map((x) => String(x).slice(0, 120)).filter(Boolean); } catch { /* 위에서 읽었다 */ }
+      slot.innerHTML = `<div class="cd-head"><i class="cd-icon">${escapeHtml(c.icon)}</i><span><b>${escapeHtml(c.name)}</b>${c.blurb ? `<small>${escapeHtml(c.blurb)}</small>` : ''}</span></div>` +
+        (summary.length ? `<div class="cd-sec">${escapeHtml(t('cm.sum'))}</div><ul>${summary.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul>` : '') +
+        (c.examples.length ? `<div class="cd-sec">${escapeHtml(t('cm.ex'))}</div><div class="cd-ex">${c.examples.map((x) => `<span>${escapeHtml(x)}</span>`).join('')}</div>` : '') +
+        `<button class="cd-make" type="button">${escapeHtml(t('cm.make'))}</button><small class="cd-note">${escapeHtml(t('cm.makeNote'))}</small>`;
+      slot.querySelector('.cd-make').onclick = () => {
+        if (runId) return toast(t('cm.wait'));
+        pendingCrew = { ...c, author: '', fromMaker: true };
+        openAgents('__preview', true); // 뒤로 가면 도우미 방으로 돌아온다
+      };
+    }
   }
   // 짧게 떴다 사라지는 알림 (확인창 대신)
   let toastTimer = 0;
@@ -1708,9 +1801,10 @@
     if (btn && btn.id === 'crewAdd') return addCrew();
     if (btn && btn.id === 'cfMake') return createCustomAgent();
     if (btn && btn.dataset.ic) { pickIcon(btn); return cfReady(); }
+    if (btn && btn.id === 'crewCancel' && pendingCrew && pendingCrew.fromMaker) { pendingCrew = null; agentView = null; return agentEl.classList.add('hidden'); } // 도우미 방으로 돌아가 이어서 고친다
     if (btn && btn.id === 'crewCancel') { pendingCrew = null; agentView = null; return renderAgents(); }
     // 직접 만들기·코드로 가져오기 (크루 탭과 같은 모양의 버튼)
-    if (btn && btn.dataset.custom) { customIcon = '🙋'; agentView = '__custom'; return renderAgents(); }
+    if (btn && btn.dataset.custom) return openMakeChoice(false);
     if (btn && btn.dataset.import) { agentView = '__import'; return renderAgents(); }
     const b = e.target.closest('.pick-card');
     if (!b) return;
@@ -1818,6 +1912,7 @@
     if (seq !== loadSeq || runId) return; // 그 사이 프로젝트를 바꿨거나 전송을 시작함
     loadRoomPrefs(data.prefs); // 이 방만의 설정(읽어주기·목소리·글자 크기) 적용
     roomAgent = data.agent || null; // 이 방 참여자의 두뇌·생각 깊이·대화명
+    if (data.maker) makerRoom = project; else if (makerRoom === project) makerRoom = '';
     // 같은 대화를 다시 불러올 때(답이 끝났을 때 포함)는 화면을 절대 움직이지 않는다. 어느 곳을 보고 있었든 그 자리를 그대로 둔다.
     // 맨 아래로 가는 건: 내가 글을 보냈을 때, 다른 프로젝트·새 대화로 바뀌었을 때뿐. 페이지를 새로 열었으면 저장해 둔 위치로 돌아간다
     const sameConv = loadedProject === project && data.messages.length >= history.length;
@@ -2196,8 +2291,7 @@
       ? `<p class="welcome-ask">${tpl.icon} ${escapeHtml(stripCrew(tpl.name))}에게 이렇게 시켜 보세요</p>` +
         tpl.examples.map((t) => `<button class="chip" data-example="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join('')
       : '';
-    els.messages.innerHTML = `<div class="empty">✳︎<br><b>${escapeHtml(roomText(project))}</b>에서 새 대화를 시작하세요.<br>파일 수정은 자동 승인(acceptEdits)됩니다.<div id="brainPickBox"></div>${chips}</div>`;
-    renderBrainPick(); // 아직 대화를 시작하지 않은 방이면 두뇌를 고른다
+    els.messages.innerHTML = `<div class="empty">✳︎<br><b>${escapeHtml(roomText(project))}</b>에서 새 대화를 시작하세요.<br>파일 수정은 자동 승인(acceptEdits)됩니다.${chips}</div>`;
   }
   els.newBtn.onclick = async () => {
     els.menu.classList.add('hidden');
@@ -2392,10 +2486,15 @@
   const newChatEl = $('newChat');
   let ncMembers = []; // 고른 참여자(크루 이름)
   let ncName = ''; // 적어 둔 채팅방 이름
+  // 내 크루를 이름 가나다순으로 (크루 탭 · 새 채팅 고르기 공통)
+  function crewAbcSort(names) {
+    const abc = new Intl.Collator(window.GAMJA_I18N.lang === 'en' ? 'en' : 'ko', { numeric: true, sensitivity: 'base' });
+    return [...names].sort((a, b) => abc.compare(stripCrew(crewParts(a).text), stripCrew(crewParts(b).text)));
+  }
   function renderNewChat() {
     const T = window.GAMJA_I18N.t;
     if (!NEWCHAT_MULTI) return renderNcForm();
-    const rows = ['', ...projectList].map((n) => {
+    const rows = crewAbcSort(projectList).map((n) => {
       const { icon, text } = crewParts(n);
       const on = ncMembers.includes(n);
       return `<button class="fr-row${on ? ' sel' : ''}" data-pick="${escapeHtml(n)}" type="button"><i class="fr-av">${escapeHtml(icon)}</i>` +
@@ -2463,22 +2562,17 @@
     }
     let html = '';
     if (q) {
-      const hit = ['', ...projectList].filter((n) => `${crewParts(n).text} ${crewBlurb(n)}`.toLowerCase().includes(q));
+      const hit = projectList.filter((n) => `${crewParts(n).text} ${crewBlurb(n)}`.toLowerCase().includes(q));
       const recHit = rec.filter((a) => `${a.name} ${a.blurb}`.toLowerCase().includes(q));
       if (hit.length) html += `<div class="fr-sec"><span>${escapeHtml(T('newchat.results', { n: hit.length }))}</span></div>${list(hit)}`;
       if (recHit.length) html += `<div class="fr-sec"><span>${escapeHtml(T('newchat.recommend'))}</span></div>${shelf(recHit)}`;
       if (!html) html = `<p class="empty">${escapeHtml(T('newchat.none'))}</p>`;
     } else {
-      html += list(['']);
       const favs = getFavs().filter((n) => n !== '');
       if (favs.length) html += `<div class="fr-sec"><span><i class="fr-star">${starSvg()}</i> ${escapeHtml(T('newchat.favs'))} ${favs.length}</span></div>${list(favs)}`;
-      const shut = getShut();
-      for (const g of [...GROUPS, GROUP_ETC]) {
-        const names = projectList.filter((n) => crewGroup(n).id === g.id);
-        if (!names.length) continue;
-        html += `<button class="fr-grp" data-nc-grp="${g.id}" type="button"><span>${escapeHtml(g.name)} ${names.length}</span><small>${shut[g.id] ? '▸' : '▾'}</small></button>`;
-        if (!shut[g.id]) html += list(names);
-      }
+      // 크루 탭과 같이 분야 없이 가나다순 한 목록
+      const mine = crewAbcSort(projectList);
+      if (mine.length) html += `<div class="fr-sec"><span>${escapeHtml(T('crew.mine'))} ${mine.length}</span></div>${list(mine)}`;
       if (rec.length) html += `<div class="fr-sec"><span>${escapeHtml(T('newchat.recommend'))}</span><button class="fr-more" data-nc-all="1" type="button">${escapeHtml(T('newchat.all'))}</button></div>${shelf(rec.slice(0, 8))}`;
     }
     $('ncListBox').innerHTML = html;
@@ -2606,30 +2700,6 @@
       (codexOk ? '' : `<p class="settings-note">${escapeHtml(T('agent.codexOff'))}</p>`) +
       (claudeMissing() ? `<p class="settings-note">${escapeHtml(T('agent.claudeOff'))}</p>` : '');
   }
-  // 대화를 시작하기 전의 방: 빈 화면에 두뇌 고르기를 보여 준다
-  async function renderBrainPick() {
-    const T = window.GAMJA_I18N.t;
-    const box = document.getElementById('brainPickBox');
-    if (!box) return;
-    // 새 채팅 화면에서 두뇌를 고르고 만든 방(두뇌가 이미 적힌 방)은 다시 묻지 않는다. 첫 메시지 전에는 채팅방 설정 → 참여자에서 바꿀 수 있다
-    if (roomAgent && (roomAgent.locked || roomAgent.brain)) { box.innerHTML = ''; return; }
-    const room = project;
-    let info;
-    try { info = await loadBrainInfo(room); } catch { return; }
-    if (room !== project || !document.getElementById('brainPickBox')) return;
-    const cur = (roomAgent && roomAgent.brain) || lastBrain();
-    document.getElementById('brainPickBox').innerHTML = `<p class="welcome-ask">${escapeHtml(T('agent.pickHead'))}</p>` + brainChipsHtml(cur, info.codex.ready, 'data-brain') +
-      `<p class="settings-note">${escapeHtml(T('agent.pickNote'))}</p>`;
-  }
-  els.messages.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-brain]');
-    if (!b || b.disabled) return;
-    store.set('cc:lastBrain', b.dataset.brain);
-    if (roomAgent) { // 이미 두뇌가 적힌 방(새 채팅 화면에서 만든 방)은 감자알에도 바꿔 둔다
-      try { roomAgent = (await api('/api/room-agent', { room: project, brain: b.dataset.brain })).agent; } catch (err) { return alert(err.message); }
-    }
-    renderBrainPick();
-  });
   // 이번 메시지와 함께 보낼 두뇌: 아직 고정되지 않은 방만 (감자알이 첫 메시지에서 고정한다)
   const brainForSend = () => (roomAgent && roomAgent.locked ? undefined : (roomAgent && roomAgent.brain) || lastBrain());
 
@@ -2757,15 +2827,24 @@
     const T = window.GAMJA_I18N.t;
     const g = roomGroup(project);
     const slots = MAX_ROOM_MEMBERS - (g ? g.length : 1);
-    const list = projectList.filter((n) => !isGone(n));
-    $('inviteList').innerHTML = (list.length ? list.map((n) => {
+    const ok = projectList.filter((n) => !isGone(n));
+    let chipsShown = false; // 자주 쓰는 크루와 내 크루에 같은 크루가 두 번 나오면 두뇌 고르기는 처음 한 곳에만
+    const row = (n) => {
       const { icon, text } = crewParts(n);
       const on = invPick === n;
+      const chips = on && !chipsShown;
+      if (chips) chipsShown = true;
       // 크루는 한 줄로. 고른 크루 바로 아래에만 두뇌(Claude·Codex)를 펼쳐 고르게 한다 (선택을 빼면 다시 접힌다)
       return `<button class="fr-row inv-row${on ? ' sel' : ''}" data-ipick="${escapeHtml(n)}" type="button"><i class="fr-av">${escapeHtml(icon)}</i>` +
-        `<span class="fr-mid"><b>${gbMarkOf(n)}${escapeHtml(text)}</b></span><span class="nc-check">${on ? '✓' : ''}</span></button>` +
-        (on ? `<div class="nc-brain">${brainChipsHtml(invBrain, invCodex, 'data-ibrain')}</div>` : '');
-    }).join('') : `<p class="settings-note">${escapeHtml(T('invite.none'))}</p>`);
+        `<span class="fr-mid"><b>${gbMarkOf(n)}${escapeHtml(text)}</b><small>${escapeHtml(crewBlurb(n))}</small></span><span class="nc-check">${on ? '✓' : ''}</span></button>` +
+        (chips ? `<div class="nc-brain">${brainChipsHtml(invBrain, invCodex, 'data-ibrain')}</div>` : '');
+    };
+    // 새 채팅 크루 고르기와 같이: ★ 자주 쓰는 크루 → 내 크루 가나다순 한 목록 (감자쑥쑥은 없다)
+    const favs = getFavs().filter((n) => n !== '' && ok.includes(n));
+    const mine = crewAbcSort(ok);
+    $('inviteList').innerHTML = !ok.length ? `<p class="settings-note">${escapeHtml(T('invite.none'))}</p>`
+      : (favs.length ? `<div class="fr-sec"><span><i class="fr-star">${starSvg()}</i> ${escapeHtml(T('newchat.favs'))} ${favs.length}</span></div><div class="fr-list">${favs.map(row).join('')}</div>` : '') +
+        `<div class="fr-sec"><span>${escapeHtml(T('crew.mine'))} ${mine.length}</span></div><div class="fr-list">${mine.map(row).join('')}</div>`;
     $('inviteNote').textContent = T(g ? 'invite.note' : 'invite.noteFirst', { slots });
     $('inviteGo').disabled = !invPick || slots < 1;
   }
@@ -2868,7 +2947,7 @@
       const name = document.createElement('b');
       name.textContent = a.email + (a.plan ? ' · ' + a.plan : '');
       const sub = document.createElement('small');
-      sub.textContent = a.active ? '✅ 사용 중' : (acctDelMode ? '🗑 눌러서 지우기' : '눌러서 이 계정으로 전환');
+      sub.textContent = acctDelMode ? (a.active ? '✅ 사용 중 · 🗑 눌러서 지우기' : '🗑 눌러서 지우기') : (a.active ? '✅ 사용 중' : '눌러서 이 계정으로 전환');
       info.append(name, sub);
       info.className = 'acct-info';
       row.append(info);
@@ -2882,13 +2961,18 @@
         }
         row.append(use);
       }
-      if (!a.active) {
+      if (!a.active || acctDelMode) {
         row.style.cursor = 'pointer';
         row.onclick = async () => {
           try {
             if (acctDelMode) {
-              if (!confirm(a.email + ' 계정을 목록에서 지울까요?')) return;
-              renderAccounts((await api('/api/auth/claude/accounts', { action: 'remove', id: a.id })).accounts);
+              const T = window.GAMJA_I18N.t, others = acctCache.some((x) => !x.active);
+              const msg = !a.active ? T('cx.del.confirm', { name: a.email }) : T(others ? 'acct.delActive' : 'acct.delLast', { name: a.email });
+              if (!(await gSheet({ title: T('cx.del.title'), message: msg, ok: T('cx.del.ok'), danger: true }))) return;
+              const r = await api('/api/auth/claude/accounts', { action: 'remove', id: a.id });
+              renderAccounts(r.accounts);
+              if (r.switched) toast(T('acct.delSwitched', { name: r.switched }));
+              if (r.signedOut) { toast(T('acct.delSignedOut')); refreshAi(); }
             } else {
               renderAccounts((await api('/api/auth/claude/accounts', { action: 'switch', id: a.id })).accounts);
               toast('계정을 바꿨어요');
@@ -2920,7 +3004,7 @@
       row.className = 'set-row' + (a.active ? ' on' : '');
       const info = document.createElement('span'), name = document.createElement('b'), sub = document.createElement('small');
       name.textContent = a.email + (a.plan ? ' · ' + a.plan : '');
-      sub.textContent = a.active ? t('cx.acct.active') : (cxDelMode ? t('cx.acct.tapDel') : t('cx.acct.tapSwitch'));
+      sub.textContent = cxDelMode ? (a.active ? t('cx.acct.active') + ' · ' + t('cx.acct.tapDel') : t('cx.acct.tapDel')) : (a.active ? t('cx.acct.active') : t('cx.acct.tapSwitch'));
       info.append(name, sub); info.className = 'acct-info'; row.append(info);
       const u = cxUsage[a.id];
       if (u && (u.d || u.w)) {
@@ -2931,12 +3015,14 @@
         }
         row.append(use);
       }
-      if (!a.active) {
+      if (!a.active || cxDelMode) {
         row.style.cursor = 'pointer';
         row.onclick = async () => {
           if (cxDelMode) {
-            if (!(await gSheet({ title: t('cx.del.title'), message: t('cx.del.confirm', { name: a.email }), ok: t('cx.del.ok'), danger: true }))) return;
-            await cxCall('remove', { id: a.id });
+            const others = cxSt.accounts.some((x) => !x.active);
+            const msg = !a.active ? t('cx.del.confirm', { name: a.email }) : t(others ? 'cx.delActive' : 'cx.delLast', { name: a.email });
+            if (!(await gSheet({ title: t('cx.del.title'), message: msg, ok: t('cx.del.ok'), danger: true }))) return;
+            if (await cxCall('remove', { id: a.id }) && a.active) refreshAi();
           } else if (await cxCall('switch', { id: a.id })) { toast(t('cx.switched')); refreshAi(); }
         };
       }
@@ -3146,7 +3232,7 @@
   $('acctDelToggle').onclick = () => {
     acctDelMode = !acctDelMode;
     $('acctDelToggle').querySelector('b').textContent = acctDelMode ? '삭제 끝내기' : '계정 삭제';
-    $('acctHint').textContent = acctDelMode ? 'ⓘ 지울 계정을 누르세요. 지금 쓰는 계정은 지울 수 없어요.' : 'ⓘ 계정을 누르면 그 계정으로 바뀌어요. 대화 기록과 기억은 그대로예요.';
+    $('acctHint').textContent = acctDelMode ? 'ⓘ ' + window.GAMJA_I18N.t('acct.hintDel') : 'ⓘ 계정을 누르면 그 계정으로 바뀌어요. 대화 기록과 기억은 그대로예요.';
     renderAccounts();
   };
   // 감자 앱 기능 (앱 안에서만): 앱이 안드로이드 화면을 띄워 준다
@@ -4427,6 +4513,7 @@
       const shown = m.text ? m.text.replace(INSTALL_MARK, '\n').replace(/\s*\[\[gamja[^\]]*$/, '').trim() : '';
       view.bubble.innerHTML = shown ? window.renderMarkdown(shown) : '';
       if (shown) tagMentions(view.bubble);
+      if (shown) fillCrewDrafts(view.bubble, streaming);
       view.bubble.classList.toggle('cursor', !!streaming);
     }
     if (!view.extra) return;
@@ -5043,7 +5130,7 @@
     const dist = m.scrollHeight - m.scrollTop - m.clientHeight;
     // 키보드가 올라와 입력 중이면 입력칸이 한 줄 위로 올라가고, 비어 있는 채로 키보드를 닫으면 다시 한 줄로 내려온다
     const lifted = keyboardUp();
-    composerBox.classList.toggle('kbd', lifted); // 키보드가 올라와 있으면 사용량 게이지를 숨긴다
+    composerBox.classList.toggle('kbd', lifted); // 키보드가 올라와 있는지
     if (lifted || mentionOpen) composerBox.classList.add('multiline'); // @ 참여자 줄을 펼쳤을 때도 버튼 줄을 아래로 내려 자리를 만든다
     else if (!el.value) composerBox.classList.remove('multiline');
     const cs = getComputedStyle(el);
@@ -5102,98 +5189,182 @@
     els.input.value = getDraft(to);
     autoGrow(); // 들어가는 방의 글을 보여 준다 (project는 이미 to로 바뀐 뒤여야 한다)
     renderAttachments();
+    closeStrip();
     refreshUsage(true); // 채팅방에 들어올 때 사용량 (같은 두뇌면 지난 값부터 바로)
   }
-  // ---------- 사용량: 입력 줄 바탕 두 줄(위 5시간·아래 주간) + 게이지 버튼 + 사용량 보기(켜짐/꺼짐) ----------
-  // 이 방 두뇌(Claude/Codex)의 지금 계정 기준. 바탕색 두 줄은 늘 보이고, 게이지를 누르면 입력창 대신 글자 두 줄과 [변경]이 나온다(상태는 기억).
-  // 채팅방을 볼 때(enter): 이 두뇌의 지난 값이 있으면 바로 보여 주고 뒤에서 새로 받는다. 없으면(처음·계정을 바꿈) 받는 동안 빛이 훑고 지나간다(최소 1.4초).
-  // 그 밖에는 1분마다 조용히 새로 받는다. 로그인 전·계정이 없으면 아무것도 안 보인다
-  var USAGE_SWEEP = 1400; // style.css의 usageShimmer 한 번 길이와 같게
-  var usageBusy = false, usageRoom = null; // var: 앱이 켜지는 중 이 줄보다 먼저 불려도 오류가 안 나게
+  // ---------- 사용량: 링 게이지(1:1 방) · 계정 칩 줄 · 경고 줄(그룹 방) ----------
+  // 이 방 두뇌(Claude/Codex)의 지금 계정 기준. 링이 5시간 사용량만큼 차오르고 가운데 숫자. 누르면 입력창 위에 계정 칩 줄이 열린다 (키보드는 그대로).
+  // 링은 한 줄로 쉬는 동안에는 숨기고, 글을 쓰기 시작해 버튼들이 아래 줄로 내려가면(multiline) 보인다 (style.css).
+  // 그룹 방은 링 대신, 참여자가 쓰는 두뇌 중 하나라도 5시간 80%를 넘으면 입력창 위에 경고 줄 (80·85·90·95 단계마다, ✕로 닫으면 다음 단계에서 다시).
+  // 채팅방을 볼 때(enter): 이 방의 지난 값이 있으면 바로 보여 주고 뒤에서 새로 받는다. 그 밖에는 1분마다 조용히 새로 받는다. 로그인 전·계정이 없으면 안 보인다
+  var usageBusy = false, usageRoom = null, stripB = null, stripPick = null, stripBusy = false; // var: 앱이 켜지는 중 이 줄보다 먼저 불려도 오류가 안 나게
   const usageColorOf = (p) => (p >= 90 ? '#e0533c' : p >= 70 ? '#e08a3c' : 'var(--gs-acc, var(--me))'); // 시트 안에서는 밝은 화면용 진한 금색
+  const ringColorOf = (p) => (p >= 90 ? '#e0533c' : p >= 70 ? '#e08a3c' : '#d4a72c');
   const usageCache = () => store.get('cc:usageCache', {}) || {};
-  var uvOn = false; // 사용량 보기를 켰는지 (채팅방을 나가면 꺼서 다시 들어오면 입력창이 보이게)
-  function usageViewOn() { return uvOn; }
-  // "세션 72% 사용 3시간 후 초기화" / "주간 40% 사용 2일 후 초기화" (남은 시간: 하루↑ 일, 1시간↑ 시간, 아니면 분)
-  function usageLeft(u) {
-    const ms = new Date(u.resetsAt) - Date.now(), T = window.GAMJA_I18N.t;
-    if (!u.resetsAt || !(ms > 0)) return '';
-    const m = Math.ceil(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
-    return T('uv.reset', { t: d >= 1 ? T('uv.days', { n: d }) : h >= 1 ? T('uv.hours', { n: h }) : T('uv.mins', { n: m }) });
+  const UB_NAME = { claude: 'Claude', codex: 'Codex' };
+  const usagePct = (u) => (u && typeof u.pct === 'number' && !u.idle ? Math.max(0, Math.min(100, u.pct)) : null); // 아직 시작 전이면 null
+  function usageResetIn(u) { // "1시간 후 초기화"
+    const T = window.GAMJA_I18N.t, ms = Date.parse(u && u.resetsAt) - Date.now();
+    if (!(ms > 0)) return '';
+    const m = Math.round(ms / 60000);
+    const t = m >= 1440 ? T('uv.days', { n: Math.floor(m / 1440) }) : m >= 60 ? T('uv.hours', { n: Math.floor(m / 60) }) : T('uv.mins', { n: Math.max(1, m) });
+    return T('uv.reset', { t });
   }
-  function usageLine(el, u, week) {
-    const T = window.GAMJA_I18N.t, label = T(week ? 'uv.w' : 'uv.d');
-    el.textContent = ''; el.className = '';
-    if (!u || typeof u.pct !== 'number' || u.idle) { el.className = 'muted'; el.textContent = label + ' ' + T(u ? 'uv.none' : 'uv.unknown'); return; }
-    const b = document.createElement('b');
-    b.textContent = T('uv.used', { p: u.pct });
-    if (u.pct >= 90) b.className = 'full'; else if (u.pct >= 70) b.className = 'hot';
-    const left = usageLeft(u);
-    el.append(label, b, left);
+  function ringSvg(p, size) { // 칩 줄의 작은 링 (p: null이면 빈 링과 –)
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 36 36'); svg.setAttribute('width', size); svg.setAttribute('height', size); svg.setAttribute('aria-hidden', 'true');
+    const c = (cls) => { const e = document.createElementNS(ns, 'circle'); e.setAttribute('class', cls); e.setAttribute('cx', 18); e.setAttribute('cy', 18); e.setAttribute('r', 14); svg.append(e); return e; };
+    c('ur-bg');
+    const fg = c('ur-fg');
+    fg.setAttribute('pathLength', 100); fg.setAttribute('stroke-dasharray', `${p || 0} 100`); fg.style.setProperty('--uc', ringColorOf(p || 0));
+    const tx = document.createElementNS(ns, 'text');
+    tx.setAttribute('class', 'ur-num'); tx.setAttribute('x', 18); tx.setAttribute('y', 18); tx.textContent = p == null ? '–' : Math.round(p);
+    svg.append(tx);
+    return svg;
   }
   function paintUsage(r) {
-    const bar = document.querySelector('.composer'), btn = $('usageBtn');
+    const btn = $('usageBtn');
     usageRoom = r && (r.accounts || []).length ? r : null;
-    const has = !!usageRoom, now = (r && r.now) || {}, d = now.d, w = now.w;
-    // stale: 지금 값을 못 받아 마지막으로 받은 값을 보여 주는 중 → 글자·막대를 회색으로
-    const stale = !!now.stale, usageColor = stale ? () => '#6b6455' : usageColorOf;
-    $('usageView').classList.toggle('stale', stale);
-    const dp = d && typeof d.pct === 'number' && !d.idle ? Math.max(0, Math.min(100, d.pct)) : 0;
-    const wp = w && typeof w.pct === 'number' ? Math.max(0, Math.min(100, w.pct)) : 0;
-    bar.classList.toggle('usage', has);
-    bar.style.setProperty('--u', dp + '%'); bar.style.setProperty('--uc', usageColor(dp));
-    bar.style.setProperty('--w', wp + '%'); bar.style.setProperty('--wc', usageColor(wp));
-    btn.style.setProperty('--g', (-90 + dp * 1.8) + 'deg');
-    btn.classList.toggle('full', dp >= 90);
-    btn.classList.toggle('hidden', !has);
-    $('uvSwitch').classList.toggle('full', dp >= 90);
-    $('uvSwitch').textContent = window.GAMJA_I18N.t('uv.switch');
-    usageLine($('uvD'), d, false); usageLine($('uvW'), w, true);
-    setUsageView(has && usageViewOn());
+    const dp = usagePct(((r && r.now) || {}).d);
+    const fg = btn.querySelector('.ur-fg');
+    fg.setAttribute('stroke-dasharray', `${dp || 0} 100`);
+    btn.style.setProperty('--uc', ringColorOf(dp || 0));
+    btn.querySelector('.ur-num').textContent = dp == null ? '0' : Math.round(dp);
+    btn.classList.toggle('hidden', !usageRoom || !!(r && r.group));
+    paintWarn(r);
+    if (stripB) { // 열린 칩 줄은 새 값으로 다시 그린다 (지금 계정이 바뀌었을 수 있다)
+      const nb = r && r.brain === stripB.brain ? r : r && (r.brains || []).find((x) => x.brain === stripB.brain);
+      if (nb) { stripB = { ...nb, usage: { ...(stripB.usage || {}), ...(nb.usage || {}) } }; drawStrip(); }
+    }
   }
-  function setUsageView(on) {
-    const bar = document.querySelector('.composer');
-    bar.classList.toggle('uv-on', on);
-    $('usageView').classList.toggle('hidden', !on);
-    $('usageBtn').classList.toggle('on', on);
-    // 키보드가 떠 있으면 버튼들이 입력칸 아래 줄에 있다가 키보드가 다 내려간 뒤에야 제 줄로 올라와서 늦게 올라오는 것처럼 보였다.
-    // 글이 없으면 키보드를 기다리지 않고 바로 한 줄 모양으로 바꾼다 (버튼을 누르는 순간 입력칸 포커스가 이미 빠져 있을 수도 있다)
-    if (on && document.activeElement === els.input) els.input.blur();
-    const cb = $('composerBox');
-    if (on && !els.input.value && cb.classList.contains('multiline')) { cb.classList.remove('multiline'); autoGrow(); }
+  // 그룹 방 경고 줄: 가장 많이 쓴 두뇌 하나. 닫으면 그 계정·초기화 주기에서 닫은 단계를 기억해 다음 단계에서 다시 보인다
+  const WARN_STEPS = [80, 85, 90, 95];
+  function paintWarn(r) {
+    const box = $('usageWarn'), T = window.GAMJA_I18N.t;
+    let top = null;
+    if (r && r.group) for (const b of r.brains || []) {
+      const d = b.now && b.now.d, p = usagePct(d);
+      if (p != null && p >= WARN_STEPS[0] && (!top || p > top.p)) top = { b, d, p };
+    }
+    if (!top) { box.classList.add('hidden'); return; }
+    const level = WARN_STEPS.filter((x) => top.p >= x).pop();
+    const acct = ((top.b.accounts || []).find((a) => a.active) || {}).id || '';
+    const key = `${top.b.brain}:${acct}:${top.d.resetsAt || ''}`;
+    const seen = store.get('cc:usageWarn', {}) || {};
+    if ((seen[key] || 0) >= level) { box.classList.add('hidden'); return; }
+    box.textContent = '';
+    const text = document.createElement('span');
+    text.className = 'uw-text';
+    const strong = document.createElement('b');
+    strong.textContent = T('us.warn', { brain: UB_NAME[top.b.brain] || top.b.brain, p: Math.round(top.p) });
+    const rest = [(top.b.members || []).length ? T('us.warnWho', { names: top.b.members.join('·') }) : '', usageResetIn(top.d)].filter(Boolean);
+    text.append(strong, rest.length ? ' · ' + rest.join(' · ') : '');
+    const go = document.createElement('button');
+    go.type = 'button'; go.className = 'uw-go'; go.textContent = T('us.switch');
+    go.onclick = () => openStrip(top.b);
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'uw-x'; x.textContent = '✕'; x.setAttribute('aria-label', T('us.close'));
+    x.onclick = () => {
+      const s = store.get('cc:usageWarn', {}) || {};
+      s[key] = level;
+      const keys = Object.keys(s);
+      for (const k of keys.slice(0, Math.max(0, keys.length - 20))) delete s[k]; // 오래된 것부터 정리
+      store.set('cc:usageWarn', s);
+      box.classList.add('hidden');
+    };
+    box.append(text, go, x);
+    box.classList.remove('hidden');
   }
   async function refreshUsage(enter) {
     if (document.hidden || usageBusy) return;
     usageBusy = true;
     const room = project;
     try {
-      const bar = document.querySelector('.composer');
-      let loadingSince = 0;
       if (enter) {
         const c = usageCache(), last = c.rooms && c.brains && c.brains[c.rooms[room]];
-        if (last) paintUsage(last);
-        else { bar.classList.remove('usage'); bar.classList.add('usage-loading'); loadingSince = Date.now(); }
+        paintUsage(last || null); // 처음 보는 방·그룹 방은 받을 때까지 지난 방의 링·경고를 지운다
       }
       let r = null;
       try { r = await api('/api/usage/room?room=' + encodeURIComponent(room)); } catch {}
-      if (loadingSince) { const left = USAGE_SWEEP - (Date.now() - loadingSince); if (left > 0) await new Promise((ok) => setTimeout(ok, left)); }
-      bar.classList.remove('usage-loading');
       if (room !== project) return; // 그사이 다른 방으로 감 (그 방이 다시 부른다)
-      if (!r) { if (loadingSince) paintUsage(null); return; }
+      if (!r) return;
       paintUsage(r);
       const c = usageCache();
-      c.rooms = { ...(c.rooms || {}), [room]: r.brain };
-      c.brains = { ...(c.brains || {}), [r.brain]: r.now ? r : null };
+      c.rooms = { ...(c.rooms || {}), [room]: r.group ? null : r.brain };
+      if (!r.group) c.brains = { ...(c.brains || {}), [r.brain]: r.now ? r : null }; // 그룹 방 값은 1:1 방 캐시에 섞지 않는다
       store.set('cc:usageCache', c);
     } finally { usageBusy = false; }
   }
   function forgetUsage(brain) { const c = usageCache(); if (c.brains) { delete c.brains[brain]; store.set('cc:usageCache', c); } }
-  // 손가락을 떼야 오는 click 대신 닿는 순간(pointerdown)에 바로 켜고 끈다 (click을 기다리면 한 박자 늦게 보였다). 키보드로 누를 때(detail 0)만 click으로
-  const toggleUsageView = () => { uvOn = !uvOn; setUsageView(uvOn && !!usageRoom); };
-  $('usageBtn').addEventListener('pointerdown', (e) => { if (e.button) return; e.preventDefault(); toggleUsageView(); });
-  $('usageBtn').onclick = (e) => { if (e.detail === 0) toggleUsageView(); };
-  // [변경]: 두뇌 탭(이 방 두뇌 먼저)이 있는 계정 시트
-  $('uvSwitch').onclick = () => { if (usageRoom) openAcctSheet(usageRoom); };
+  // 계정 칩 줄: 그 두뇌의 계정마다 작은 링 + %. 쓰지 않는 칩을 누르면 바로 아래에 "바꿀까요? [바꾸기]". 키보드는 내리지 않는다
+  function openStrip(b) {
+    stripB = { ...b }; stripPick = null;
+    $('usageStrip').classList.remove('hidden');
+    $('usageBtn').classList.add('open');
+    drawStrip();
+    const brain = b.brain;
+    api('/api/usage/accounts?brain=' + brain).then((d) => {
+      if (!stripB || stripB.brain !== brain || !d) return;
+      if (d.accounts && d.accounts.length) stripB.accounts = d.accounts;
+      stripB.usage = { ...(stripB.usage || {}), ...(d.usage || {}) };
+      drawStrip();
+    }).catch(() => {});
+  }
+  function closeStrip() {
+    stripB = null; stripPick = null;
+    $('usageStrip').classList.add('hidden');
+    $('usageBtn').classList.remove('open');
+  }
+  function drawStrip() {
+    const box = $('usageStrip'), T = window.GAMJA_I18N.t, b = stripB;
+    if (!b) return;
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    box.textContent = '';
+    const head = el('div', 'us-head');
+    head.append(el('span', '', T('us.acct', { brain: UB_NAME[b.brain] || b.brain })));
+    const x = el('button', 'us-x', '✕'); x.type = 'button'; x.setAttribute('aria-label', T('us.close')); x.onclick = closeStrip;
+    head.append(x);
+    const chips = el('div', 'us-chips');
+    for (const a of b.accounts || []) {
+      const u = b.usage && b.usage[a.id];
+      const d = u ? u.d : a.active && b.now ? b.now.d : undefined; // 지금 계정은 방 값으로 먼저
+      const chip = el('button', 'us-chip' + (a.active ? ' on' : stripPick && stripPick.id === a.id ? ' pick' : ''));
+      chip.type = 'button';
+      chip.append(ringSvg(d === undefined ? null : usagePct(d) || 0, 26), el('em', '', a.email));
+      chip.onclick = () => { if (a.active) return; stripPick = stripPick && stripPick.id === a.id ? null : a; drawStrip(); };
+      chips.append(chip);
+    }
+    const more = el('button', 'us-chip more', '⋯ ' + T('us.more')); more.type = 'button';
+    more.onclick = () => { const r = stripB; closeStrip(); if (document.activeElement === els.input) els.input.blur(); openAcctSheet(r); };
+    chips.append(more);
+    box.append(head, chips);
+    if (stripPick) {
+      const c = el('div', 'us-confirm'), t = el('span', '', T('us.confirm', { email: stripPick.email }));
+      t.append(el('small', '', T('us.allRooms')));
+      const go = el('button', 'us-go', T('us.switch')); go.type = 'button';
+      go.onclick = () => stripSwitch(stripPick);
+      c.append(t, go);
+      box.append(c);
+    }
+  }
+  async function stripSwitch(a) {
+    if (stripBusy || !stripB) return;
+    const brain = stripB.brain, T = window.GAMJA_I18N.t;
+    stripBusy = true;
+    try {
+      if (brain === 'codex') await api('/api/auth/codex', { action: 'switch', id: a.id });
+      else await api('/api/auth/claude/accounts', { action: 'switch', id: a.id });
+    } catch (err) { return toast(err.message); } finally { stripBusy = false; }
+    toast(T('ag.switchedTo', { email: a.email }), T('ag.appliesAll', { brain: UB_NAME[brain] }));
+    closeStrip();
+    if (brain === 'codex') refreshAi();
+    forgetUsage(brain);
+    refreshUsage(true);
+  }
+  // 칩 줄·경고 줄·링의 버튼은 닿는 순간(pointerdown)의 기본 동작만 막아 입력창 포커스(키보드)를 지키고, 동작은 손가락을 뗀 뒤(click)에 한다
+  // (닿는 순간 시트를 열면 손가락 아래에 깔린 시트 바탕이 뒤따르는 click을 받아 바로 닫혀 버린다)
+  for (const id of ['usageBtn', 'usageStrip', 'usageWarn']) $(id).addEventListener('pointerdown', (e) => { if (!e.button && e.target.closest('button')) e.preventDefault(); });
+  $('usageBtn').onclick = () => { if (!usageRoom) return; if (stripB) closeStrip(); else openStrip(usageRoom); };
   function usageWhen(u, withDate) { // 계정 시트의 초기화 시각 (짧게)
     const d = new Date(u && u.resetsAt), p2 = (n) => String(n).padStart(2, '0');
     return isNaN(d) || !u.resetsAt ? '' : (withDate ? `${d.getMonth() + 1}/${d.getDate()} ` : '') + `${p2(d.getHours())}:${p2(d.getMinutes())}`;
@@ -5245,7 +5416,6 @@
       } catch (err) { busy = false; return toast(err.message); }
       close();
       if (newRoom) {
-        if (uvOn) { uvOn = false; setUsageView(false); }
         if (brain === 'codex') refreshAi();
         forgetUsage(brain);
         store.set('cc:lastBrain', brain);
@@ -5262,11 +5432,10 @@
         selectProject(nr.room);
         return;
       }
-      if (uvOn) { uvOn = false; setUsageView(false); } // 계정을 바꾸면 사용량 보기를 끄고 입력창으로
       toast(T('ag.switchedTo', { email: a.email }), T('ag.appliesAll', { brain: NAME[brain] }));
       if (brain === 'codex') refreshAi();
       forgetUsage(brain);
-      refreshUsage(true); // 입력 줄 바탕: 새 계정이라 불러오는 중 빛
+      refreshUsage(true);
     }
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
     // 시안3: 두뇌 구분 없이 한 목록 (이 방 두뇌 먼저). 계정마다 두뇌 칩을 붙이고, 체크는 이 방 두뇌에서 쓰는 계정 하나만
@@ -5362,7 +5531,7 @@
     syncStopBtn();
     const running = !!(runId || remoteRunId);
     const hasContent = !!(els.input.value.trim() || pending.length || attachPrep.jobs.size);
-    $('composerBox').classList.toggle('typing', !!els.input.value); // 글을 쓰는 중에는 사용량 게이지를 숨긴다 (크루가 생각하는 중에는 보인다)
+    $('composerBox').classList.toggle('typing', !!els.input.value); // 글을 쓰는 중인지 (입력창 모양용)
     els.send.classList.remove('stop');
     const voiceOk = !hasContent && micUsable && !!window.speechSynthesis;
     els.send.dataset.mode = voiceOk ? 'voice' : 'send';

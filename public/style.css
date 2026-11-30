@@ -213,47 +213,41 @@ button { font: inherit; color: inherit; cursor: pointer; }
   padding: 10px var(--side) max(10px, env(safe-area-inset-bottom));
   background: var(--composer); border-top: 1px solid var(--border);
 }
-/* 사용량: 입력 줄 바탕을 위(5시간)·아래(주간) 두 줄로 나눠 왼쪽부터 --u / --w 만큼 --uc / --wc 색으로 채운다. 넉넉=메인색, 70%↑ 주황, 90%↑ 빨강 */
 .composer { position: relative; }
-.composer.usage {
-  background:
-    linear-gradient(color-mix(in srgb, var(--uc) 30%, transparent), color-mix(in srgb, var(--uc) 30%, transparent)) left top / var(--u) 50% no-repeat,
-    linear-gradient(color-mix(in srgb, var(--wc) 30%, transparent), color-mix(in srgb, var(--wc) 30%, transparent)) left bottom / var(--w) 50% no-repeat,
-    var(--composer);
-  transition: background-size .6s ease;
-}
-/* 처음 쓰는 계정이라 사용량을 받아 오는 동안: 은은한 빛 띠가 왼쪽→오른쪽으로 계속 지나간다 */
-.composer.usage-loading {
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--me) 24%, transparent), transparent) 0 0 / 40% 100% no-repeat, var(--composer);
-  animation: usageShimmer 1.4s linear infinite;
-}
-@keyframes usageShimmer { from { background-position: -67% 0, 0 0; } to { background-position: 167% 0, 0 0; } }
-/* 게이지 버튼: 바늘이 5시간 사용량만큼 기운다 (--g). 90%↑ 빨강 + 빨간 점. 켜짐(on)은 메인색 동그라미 */
+/* 사용량 링: 5시간 사용량만큼 차오른다 (--uc: 금색, 70%↑ 주황, 90%↑ 빨강). 칩 줄의 작은 링도 같은 모양 */
 .usage-btn { position: relative; }
 .usage-btn.hidden { display: none; }
-.usage-btn .g-needle { transform-origin: 12px 16.5px; transform: rotate(var(--g, -90deg)); transition: transform .6s ease; }
-.usage-btn.full { color: #e0533c; }
-.usage-btn.full::after { content: ''; position: absolute; top: 5px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: #e0533c; }
-.usage-btn.on { background: var(--me); color: var(--me-fg); }
-.usage-btn.on.full::after { display: none; }
-/* 키보드가 올라와 있을 때·글을 쓰는 중·받아쓰기 중·음성 대화 중에는 게이지를 숨긴다 (크루가 생각하는 중에는 보인다) */
-.composer-box.kbd #usageBtn, .composer-box.typing #usageBtn, .composer-box:has(#micBtn.listening) #usageBtn, .composer-box.voice-live #usageBtn, body.voice-on #usageBtn { display: none; }
-/* 사용량 보기 켜짐: 입력창은 자리만 지키고(높이 그대로) 숨기되 게이지와 [변경]만 제자리에 남긴다. 그 위에 두 줄 글자.
-   둘 다 입력창 버튼 줄 안의 버튼이라 따로 재지 않아도 늘 그 자리다 (재서 옮기면 키보드가 내려갈 때 깜박였다) */
-.composer.uv-on .composer-box { visibility: hidden; }
-.composer.uv-on #usageBtn { visibility: visible; z-index: 2; }
-.usage-view { position: absolute; inset: 0; z-index: 1; padding: 0 calc(var(--side) + 128px) 0 var(--side); } /* 글자는 게이지 왼쪽까지 (🎤·➤·게이지 36px씩 + 사이 4px씩 + 여백) */
-.usage-view.hidden { display: none; }
-.uv-rows { height: 100%; min-width: 0; display: grid; grid-template-rows: 1fr 1fr; }
-.uv-rows span { display: flex; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--bot-fg); font-variant-numeric: tabular-nums; }
-.uv-rows span.muted { color: var(--muted); }
-.uv-rows b { font-weight: 800; margin: 0 6px; } /* 줄이 flex라 글 사이 띄어쓰기가 사라져서 여백으로 띄운다 */
-.uv-rows b.hot { color: #e08a3c; } .uv-rows b.full { color: #e0533c; }
-.usage-view.stale .uv-rows span, .usage-view.stale .uv-rows b { color: var(--muted); } /* 마지막으로 받은 값 (지금 값을 못 받음) */
+.ur-bg { fill: none; stroke: rgba(128,110,70,.18); stroke-width: 3.5; }
+.ur-fg { fill: none; stroke: var(--uc, #d4a72c); stroke-width: 3.5; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 18px 18px; transition: stroke-dasharray .6s ease; }
+.ur-num { fill: var(--bot-fg); font-size: 11px; font-weight: 800; text-anchor: middle; dominant-baseline: central; font-variant-numeric: tabular-nums; }
+.usage-btn.open { background: rgba(0,0,0,.06); }
+/* 계정 칩 줄 (입력창 바로 위) */
+.usage-strip { margin: 0 0 8px; }
+.usage-strip.hidden, .usage-warn.hidden { display: none; }
+.us-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin: 0 2px 6px; }
+.us-head span { flex: 1; }
+.us-x { border: 0; background: transparent; color: var(--muted); font-size: 15px; width: 28px; height: 24px; padding: 0; }
+.us-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.us-chips::-webkit-scrollbar { display: none; }
+.us-chip { flex: none; display: flex; align-items: center; gap: 6px; max-width: 200px; padding: 4px 10px 4px 4px; border: 2px solid transparent; border-radius: 999px; background: var(--input-bg); color: var(--bot-fg); font: inherit; font-size: 13px; }
+.us-chip.on { border-color: var(--me); }
+.us-chip.pick { border-color: var(--muted); }
+.us-chip svg { flex: none; }
+.us-chip .ur-num { font-size: 10px; }
+.us-chip em { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.us-chip.more { padding: 4px 12px; color: var(--muted); }
+.us-confirm { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 10px; border-radius: 12px; background: var(--input-bg); font-size: 13px; color: var(--bot-fg); }
+.us-confirm span { flex: 1; min-width: 0; }
+.us-confirm small { display: block; font-size: 11px; color: var(--muted); }
+.us-go { flex: none; border: 0; border-radius: 999px; padding: 7px 14px; background: var(--me); color: var(--me-fg); font: inherit; font-size: 13px; font-weight: 700; }
+/* 그룹 방 경고 줄 */
+.usage-warn { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 7px 6px 7px 12px; border-radius: 12px; background: rgba(224,83,60,.1); color: #c4432e; font-size: 12.5px; line-height: 1.4; }
+.usage-warn .uw-text { flex: 1; min-width: 0; }
+.usage-warn .uw-go { flex: none; border: 0; border-radius: 999px; padding: 6px 12px; background: #e0533c; color: #fff; font: inherit; font-size: 12.5px; font-weight: 700; }
+.usage-warn .uw-x { flex: none; border: 0; background: transparent; color: inherit; font-size: 15px; width: 28px; height: 28px; padding: 0; }
+/* 한 줄로 쉬는 동안에는 게이지를 숨기고, 글을 쓰기 시작해 버튼들이 아래 줄로 내려가면(multiline) 보인다. 받아쓰기·음성 대화 중에는 숨긴다 */
+.composer-box:not(.multiline) #usageBtn, .composer-box:has(#micBtn.listening) #usageBtn, .composer-box.voice-live #usageBtn, body.voice-on #usageBtn { display: none; }
 .composer-actions { position: relative; }
-.uv-switch { display: none; }
-.composer.uv-on .uv-switch { display: block; visibility: visible; position: absolute; z-index: 2; top: 50%; right: 0; width: 76px; height: 36px; margin-top: -18px; padding: 0; border: 0; border-radius: 999px; background: var(--me); color: var(--me-fg); font: inherit; font-size: 14px; font-weight: 800; }
-.composer.uv-on .uv-switch.full { background: #e0533c; color: #fff; }
 /* 계정 변경 시트의 계정 줄 */
 .gs .acct-sheet { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 14px; max-height: 55vh; overflow: auto; }
 .gs .acct-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 13px 14px; border: 2px solid transparent; border-radius: 14px; background: var(--gs-line); color: var(--gs-text); font: inherit; text-align: left; }
@@ -894,6 +888,7 @@ html.viewing, html.viewing body { touch-action: auto; } /* 결과물을 보는 �
   background: transparent; color: var(--ui-text); font: inherit; text-align: left;
 }
 .fr-list > :last-child { border-bottom: 0; }
+.fr-row[data-nc-open] { border-bottom: 0; } /* 새 채팅 참여자 카드: 크루와 두뇌 사이 구분선 없음 */
 .fr-row:active, .fr-grp:active { background: rgba(0,0,0,.05); }
 .fr-av { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: var(--ui-bg); font-style: normal; font-size: 22px; }
 .fr-av .gi-s { width: 26px; height: 26px; }
@@ -1307,3 +1302,28 @@ body.voice-on .speak-btn:not(.copy-msg-btn) { pointer-events: none; opacity: .3;
 /* 그룹 방: 말풍선 테두리를 말한 참여자의 고유 색으로 */
 .row.bot .bubble.mc { box-shadow: inset 0 0 0 1.5px var(--mc); }
 .agent-brain { margin: 6px 0 0; padding: 12px; border-radius: 12px; background: var(--composer); }
+
+/* 💬 대화로 크루 만들기: 고르기 시트 · 도우미 답변 안의 크루 카드 */
+.cm-opt { display: flex; align-items: center; gap: 12px; width: 100%; margin: 0 0 10px; padding: 14px; border: 1.5px solid var(--gs-line); border-radius: 16px; background: transparent; color: var(--gs-text); font: inherit; text-align: left; }
+.cm-opt.rec { border-color: var(--accent); }
+.cm-opt i { font-style: normal; font-size: 26px; }
+.cm-opt span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cm-opt b { font-size: 16px; }
+.cm-opt em { align-self: flex-start; font-style: normal; font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 99px; background: var(--accent); color: #fff; }
+.cm-opt small { font-size: 13px; opacity: .7; }
+.cm-opt:active { filter: brightness(.95); }
+.crew-draft { margin: 8px 0; padding: 14px; border: 1.5px solid var(--accent); border-radius: 16px; background: rgba(59,130,246,.06); }
+.crew-draft.cd-wait { font-size: 14px; opacity: .75; border-style: dashed; }
+.cd-head { display: flex; align-items: center; gap: 10px; }
+.cd-icon { font-style: normal; font-size: 30px; }
+.cd-head span { display: flex; flex-direction: column; gap: 2px; }
+.cd-head b { font-size: 17px; }
+.cd-head small { font-size: 13px; opacity: .75; }
+.cd-sec { margin: 12px 0 4px; font-size: 12px; font-weight: 800; opacity: .6; }
+.crew-draft ul { margin: 0; padding-left: 18px; }
+.crew-draft li { margin: 2px 0; }
+.cd-ex { display: flex; flex-wrap: wrap; gap: 6px; }
+.cd-ex span { padding: 5px 10px; border-radius: 99px; background: rgba(127,127,127,.14); font-size: 13px; }
+.cd-make { display: block; width: 100%; height: 48px; margin-top: 14px; border: 0; border-radius: 14px; background: var(--accent); color: #fff; font: inherit; font-size: 16px; font-weight: 800; }
+.cd-make:active { filter: brightness(.95); }
+.cd-note { display: block; margin-top: 6px; text-align: center; font-size: 12px; opacity: .6; }

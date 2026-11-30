@@ -1,6 +1,36 @@
 {
   "entries": [
     {
+      "id": "2026-11-30",
+      "ko": [
+        "크루를 대화로 만들 수 있어요. 크루 탭 › 크루 만들기 › 대화로 만들기를 누르면 도우미가 몇 가지 물어보고 크루를 대신 써 줘요",
+        "도우미가 보여 준 크루 카드에서 지침 전체를 확인한 뒤 바로 추가할 수 있어요",
+        "크루 만들기 도우미 방은 크루를 추가하거나 나가면 지워져요. 나갈 때는 한 번 더 물어보고, 나가면 크루 탭으로 돌아가요",
+        "크루 탭, 채팅방 만들기의 크루 고르기, 채팅방 설정의 참여자 초대에서 내 크루를 분야로 나누지 않고 가나다순 한 목록으로 보여 줘요 (크루 고르기에는 감자쑥쑥이 안 나와요)",
+        "AI 계정 삭제에서 지금 쓰는 계정도 지울 수 있어요. 다른 계정이 있으면 그 계정으로 바뀌어요"
+      ],
+      "en": [
+        "You can make a crew by chatting. Tap Crew tab › Make a crew › Make it by chatting, and a helper asks a few questions and writes it for you",
+        "Check the full instructions from the helper's crew card, then add it right away",
+        "The crew maker chat is deleted when you add the crew or leave. It asks before you leave, then takes you back to the Crew tab",
+        "My crews on the Crew tab, in the new-chat crew picker and in room settings › Invite are now one alphabetical list instead of being split by field (GAMJA SSook2 no longer shows in the picker)",
+        "You can now remove the AI account in use. If you have another account, you switch to it"
+      ]
+    },
+    {
+      "id": "2026-11-29",
+      "ko": [
+        "입력창 바탕에 칠하던 사용량 막대를 없앴어요",
+        "사용량 게이지가 숫자가 들어간 링으로 바뀌었어요. 글을 쓰기 시작하면 나타나요",
+        "링을 누르면 키보드를 내리지 않고 입력창 위에서 바로 계정을 바꿀 수 있어요",
+        "그룹 채팅방은 사용량이 80%를 넘으면 입력창 위에 경고가 떠요 (80·85·90·95%마다)"
+      ],
+      "en": [
+        "Removed the usage bars painted behind the message box",
+        "The usage gauge now appears once you start typing, and tapping it opens account switching right away"
+      ]
+    },
+    {
       "id": "2026-11-26-3",
       "ko": [
         "버리는 곳(/dev/null)이나 임시 폴더(/tmp)에 쓰는 것처럼 폰에 영향이 없는 명령은 허용 카드 없이 바로 실행해요"

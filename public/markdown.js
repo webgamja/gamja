@@ -59,7 +59,9 @@
         i++;
         while (i < lines.length && !lines[i].trim().startsWith(fence[1])) buf.push(lines[i++]);
         i++;
-        out.push(codeBlock(fence[2], buf.join('\n')));
+        // 크루 만들기 도우미의 초안: 코드 대신 빈 자리를 두고, app.js가 크루 카드로 채운다
+        if (fence[2] === 'gamja-crew') out.push(`<div class="crew-draft" data-src="${esc(encodeURIComponent(buf.join('\n')))}"></div>`);
+        else out.push(codeBlock(fence[2], buf.join('\n')));
         continue;
       }
       if (!line.trim()) { i++; continue; }

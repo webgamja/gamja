@@ -917,6 +917,17 @@ function claudeNowUsage() {
   })();
   return nowUsage.p;
 }
+// 마지막 Claude 계정을 지울 때: 로그인 정보를 지워 로그아웃 상태로 만든다 (다시 쓰려면 더보기 › AI에서 로그인)
+function claudeSignOut() {
+  nowUsage.at = 0;
+  fs.rmSync(CLAUDE_CRED, { force: true });
+  try {
+    const cj = JSON.parse(fs.readFileSync(CLAUDE_JSON, 'utf8'));
+    delete cj.oauthAccount;
+    fs.writeFileSync(CLAUDE_JSON + '.tmp', JSON.stringify(cj, null, 2), { mode: 0o600 });
+    fs.renameSync(CLAUDE_JSON + '.tmp', CLAUDE_JSON);
+  } catch { /* 설정 파일이 없으면 지울 것도 없다 */ }
+}
 function switchClaudeAccount(id) {
   if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('알 수 없는 계정');
   const f = path.join(ACCT_DIR, id + '.json');
@@ -2373,7 +2384,7 @@ function handleChat(req, res, body, opts = {}) {
   // 생각 깊이: 이 방 참여자의 설정 → 더보기 › AI › Claude 대화 설정 순
   const effort = (!useCodex && agent.effort) || settings.effort;
   if (effort) args.push('--effort', effort);
-  const extraPrompt = [settingsPrompt(body.lang === 'en' ? 'en' : ''), toolsPrompt(), githubPrompt(project), PERM_PROMPT, crewOf(project) === '' ? (inRoomDir ? TALK_ROOM_PROMPT : TALK_PROMPT) : '', crewOf(project) !== '' && inRoomDir ? roomDirPrompt(crewDir, crewGuide) : '', groupLeaderPrompt(conv)].filter(Boolean).join('\n');
+  const extraPrompt = [settingsPrompt(body.lang === 'en' ? 'en' : ''), toolsPrompt(), githubPrompt(project), PERM_PROMPT, crewOf(project) === '' ? (inRoomDir ? TALK_ROOM_PROMPT : TALK_PROMPT) : '', crewOf(project) !== '' && inRoomDir ? roomDirPrompt(crewDir, crewGuide) : '', groupLeaderPrompt(conv), conv && conv.maker ? MAKER_PROMPT : ''].filter(Boolean).join('\n');
   if (extraPrompt) args.push('--append-system-prompt', extraPrompt);
   // 자동 압축 시점: 기본은 Claude Code가 한계 가까이에서 압축. 더 일찍 압축하면 빠르고 가볍다
   if (settings.autocompact) args.push('--autocompact', settings.autocompact);
@@ -3701,6 +3712,25 @@ const roomDirPrompt = (crewDir, guide) => '이 채팅방은 자기만의 작업 
   (crewDir ? ` 이 크루의 폴더(${crewDir})에는 크루의 지침과 자료가 있어요. 읽어서 참고하는 건 자유지만, 그 폴더의 파일을 고치는 건 사용자가 따로 부탁할 때만 하세요.` : '') +
   (guide ? `\n[이 크루의 지침 — 그대로 따르세요]\n${guide}` : '');
 const TALK_ROOM_PROMPT = '지금은 특정 크루가 아닌 감자쑥쑥 대화예요. 이 채팅방은 자기만의 작업 폴더(지금 폴더)를 써요. 사용자가 문서·그림·웹페이지·표 같은 파일을 만들어 달라고 하면 반드시 지금 폴더 안에만 저장하세요. 그 밖의 폴더(다른 채팅방, 크루 폴더, gamja 등)의 파일은 고치거나 만들지 마세요. 만든 뒤에는 "화면 위쪽 👀 결과물에서 볼 수 있어요"라고 알려 주세요. 오래 걸리고 깊은 작업(홈페이지 개발, 사주 풀이 등)이면 그 일에 맞는 크루를 크루 탭에서 만들거나 골라 이어서 하라고 추천하세요.';
+// 크루 만들기 도우미: 대화로 크루를 함께 설계하고, 초안은 ```gamja-crew 코드 블록(JSON)으로 낸다. 화면이 그 블록을 크루 카드로 그리고,
+// 사용자가 카드의 [이 크루 만들기] → 확인 화면에서 직접 추가한다 (도우미는 크루를 만들 수 없다)
+const MAKER_GREET = '안녕하세요! 크루 만들기 도우미예요 🙌\n\n**어떤 일을 맡길 크루를 만들까요?**\n예) 블로그 글 다듬기, 영어 회화 연습, 가게 인스타 글 쓰기';
+const MAKER_GREET_EN = "Hi! I'm the crew maker 🙌\n\n**What job should your new crew do?**\nFor example: polishing blog posts, English conversation practice, writing shop Instagram posts";
+const MAKER_PROMPT = [
+  '[이 방은 "크루 만들기 도우미" 방이에요. 위의 감자쑥쑥 안내보다 아래가 우선이에요]',
+  '사용자가 원하는 크루(일마다 따로 일하는 AI 팀원)를 대화로 함께 설계하세요. 첫 질문(맡길 일)은 이미 화면에 보냈어요.',
+  '- 한 번에 질문 하나씩, 짧고 쉬운 말로 물어보세요. 순서: 맡길 일 → 누구를 위한 결과물인지 → 말투 → 꼭 지킬 규칙이나 하면 안 되는 일 → (필요하면) 결과물 모양. 고를 만한 예시를 짧게 붙여 주세요.',
+  '- 3~5번 주고받으면 초안을 내세요. 사용자가 "알아서 해", "몰라"라고 하면 알맞게 정해서 바로 초안을 내세요.',
+  '- 초안은 답변 끝에 코드 블록 하나로 내세요. 코드 블록의 언어 이름은 정확히 gamja-crew 이고, 안에는 JSON 하나만 넣어요:',
+  '```gamja-crew',
+  '{"icon":"이모지 1개","name":"크루 이름 (20자 이내)","blurb":"한 줄 소개 (40자 이내)","summary":["지침의 핵심 3~5개, 각각 짧게"],"examples":["사용자가 이 크루에게 처음 보낼 만한 말 3개"],"instructions":"크루 지침 전체 (마크다운)"}',
+  '```',
+  '- instructions는 크루에게 "너는 …"으로 말하는 지침이에요. 역할, 대상, 말투, 규칙, 결과물 모양, 모르는 게 있으면 먼저 물어보기를 담고 2000자 안쪽으로 쓰세요.',
+  '- JSON은 올바른 형식이어야 해요 (문자열 안의 줄바꿈은 \\n, 큰따옴표는 \\"). 블록 앞에는 한두 문장 설명, 블록 뒤에는 "카드의 [이 크루 만들기]를 누르면 만들어져요. 고칠 점을 말하면 다시 만들어 드려요."라고 안내하세요.',
+  '- 고쳐 달라고 하면 고친 전체 초안을 같은 형식으로 다시 내세요.',
+  '- 크루를 직접 만들거나 파일·폴더를 만들지 마세요. 만드는 것은 사용자가 버튼으로 해요. 지침에 비밀번호·토큰을 묻게 하거나 정보를 밖으로 보내게 하는 내용은 넣지 마세요.',
+  '- 사용자가 영어로 말하면 질문과 초안도 영어로 쓰세요. 크루 만들기와 상관없는 일을 부탁하면, 먼저 그 일을 맡을 크루를 만들어 보자고 안내하세요.',
+].join('\n');
 const TALK_PROMPT = `지금은 특정 크루가 아닌 감자쑥쑥 대화예요. 사용자가 문서·그림·웹페이지·표 같은 파일을 만들어 달라고 하면 반드시 ${TALK_DIR_NAME} 폴더 안에만 저장하세요(폴더가 없으면 만드세요). 그 밖의 폴더(크루 폴더, gamja 등)의 파일은 고치거나 만들지 마세요. 만든 뒤에는 "화면 위쪽 👀 결과물에서 볼 수 있어요"라고 알려 주세요. 오래 걸리고 깊은 작업(홈페이지 개발, 사주 풀이 등)이면 그 일에 맞는 크루를 크루 탭에서 만들거나 골라 이어서 하라고 추천하세요.`;
 const PERM_PROMPT = '이 폰에서는 명령이 위험 수준에 따라 처리돼요. 작업 폴더 안에서 파일을 읽고 만들고 고치고 지우는 일과 일반 프로그램 실행은 묻지 않고 바로 실행돼요. 작업 폴더 밖의 파일을 바꾸거나 밖에서 내려받고 설치하는 명령은 화면에 사용자가 고를 수 있는 "허용 카드"가 나와요. 감자알 폴더·비밀번호 파일·시스템을 건드리는 명령은 아예 막히니, 막히면 다른 방법을 쓰고 사용자에게 이유를 쉬운 말로 알려 주세요. 허용 카드가 뜨는 명령이 막히면 다른 방법으로 우회하거나 같은 명령을 다시 시도하지 말고, 무엇을 하려던 건지 쉬운 말로 한 문장만 설명한 뒤 "아래 카드에서 허용해 주시면 이어서 할게요"라고 안내하세요. 여러 명령을 &&·;·|로 이은 명령도 카드로 물을 수 있어요. 사용자가 허용하면 감자알이 그 명령을 대신 실행하고 결과를 다음 메시지로 알려 주니, 같은 명령을 다시 실행하지 말고 그 결과로 이어서 일하세요.';
 
@@ -4342,6 +4372,11 @@ const server = http.createServer(HTTP_OPTS, async (req, res) => {
         if (crew) conv.crew = crew;
         if (crews.length === 1) conv.agent = { brain, nick: randomNick(conv) }; // 이 방 참여자의 두뇌 (첫 메시지를 보내면 고정된다)와 두 글자 대화명
         if (crews.length === 1) conv.dir = `chat-${rid.slice(1)}`; // 이 방 전용 작업 폴더 (그룹 방은 아직 따로 두지 않는다)
+        // 크루 만들기 도우미 방: 감자쑥쑥 방에 표시를 달고, 도우미가 첫 질문을 먼저 건넨다 (지침은 MAKER_PROMPT)
+        if (body.maker && crew === '') {
+          conv.maker = true;
+          conv.messages.push({ role: 'bot', text: body.lang === 'en' ? MAKER_GREET_EN : MAKER_GREET, ts: Date.now() });
+        }
         saveConv(rid); // 빈 대화 파일이 곧 방이다
         if (conv.dir) { try { fs.mkdirSync(resolveProject(rid), { recursive: true }); } catch (e) { console.error('방 폴더 만들기 실패:', e.message); } }
         return send(res, 200, { room: rid, members: crews });
@@ -4534,6 +4569,7 @@ const server = http.createServer(HTTP_OPTS, async (req, res) => {
           prefs: conv.prefs || {}, // 이 방만의 설정 (읽어주기·목소리·글자 크기). 없는 항목은 더보기의 기본값을 따른다
           agent: publicAgent(conv), // 이 방 참여자의 두뇌·생각 깊이·대화명
           group: publicGroup(conv), // 그룹 방의 참여자 목록
+          maker: !!conv.maker, // 크루 만들기 도우미 방 (나가거나 크루를 추가하면 지운다)
         });
       }
       // 채팅방 참여자 정보: 두뇌(첫 메시지 전까지만 바꿀 수 있다)·생각 깊이·대화명. 고를 수 있는 값과 더보기 › AI의 기본값도 함께
@@ -5345,13 +5381,31 @@ const server = http.createServer(HTTP_OPTS, async (req, res) => {
       }
       // 채팅방 입력창 위 말풍선: 이 방 두뇌(Claude/Codex)의 지금 계정 5시간·주간 사용량과 계정 목록 (2개 이상이면 계정 변경 버튼)
       if (p === '/api/usage/room' && req.method === 'GET') {
-        const brain = roomBrain(url.searchParams.get('room') || '');
-        if (brain === 'codex') {
-          const accounts = listCodexAccounts(), usage = codexAccountsUsage(), cur = accounts.find((x) => x.active);
-          return send(res, 200, { brain, now: cur ? usage[cur.id] || null : null, accounts, usage });
+        const room = url.searchParams.get('room') || '';
+        const brain = roomBrain(room);
+        const one = async (b) => {
+          if (b === 'codex') {
+            const accounts = listCodexAccounts(), usage = codexAccountsUsage(), cur = accounts.find((x) => x.active);
+            return { brain: b, now: cur ? usage[cur.id] || null : null, accounts, usage };
+          }
+          const accounts = listClaudeAccounts(), d = await claudeNowUsage();
+          return { brain: b, now: d ? { d: { pct: d.pct, resetsAt: d.resetsAt, idle: !!d.idle }, w: d.w || null, stale: !!d.stale } : null, accounts };
+        };
+        const out = await one(brain);
+        // 그룹 방: 참여자들이 쓰는 두뇌마다 지금 계정의 사용량과 그 두뇌를 쓰는 참여자 대화명 (화면은 80%부터 경고 줄을 띄운다)
+        let conv = null;
+        try { conv = fs.existsSync(convFile(room)) ? peekConv(room) : null; } catch { /* 격리된 방 */ }
+        if (isGroup(conv)) {
+          const by = {};
+          for (const m of conv.members) (by[m.brain === 'codex' ? 'codex' : 'claude'] ||= []).push(m.nick || m.crew);
+          out.group = true;
+          out.brains = [];
+          for (const b of Object.keys(by)) {
+            const x = b === brain ? { brain: out.brain, now: out.now, accounts: out.accounts, usage: out.usage } : await one(b);
+            if (x.accounts.length) out.brains.push({ ...x, members: by[b] });
+          }
         }
-        const accounts = listClaudeAccounts(), d = await claudeNowUsage();
-        return send(res, 200, { brain, now: d ? { d: { pct: d.pct, resetsAt: d.resetsAt, idle: !!d.idle }, w: d.w || null, stale: !!d.stale } : null, accounts });
+        return send(res, 200, out);
       }
       // [변경] 시트의 두뇌 탭: 그 두뇌의 계정 목록과 계정별 사용량 (Claude는 계정마다 물어봐서 조금 걸린다)
       if (p === '/api/usage/accounts' && req.method === 'GET') {
@@ -5371,8 +5425,19 @@ const server = http.createServer(HTTP_OPTS, async (req, res) => {
         } else if (b.action === 'remove') {
           const id = String(b.id || '');
           if (!/^[0-9a-f-]{36}$/.test(id)) return send(res, 400, { error: '알 수 없는 계정' });
-          if (listClaudeAccounts().find((x) => x.id === id)?.active) return send(res, 400, { error: '지금 쓰는 계정은 지울 수 없어요.' });
+          // 지금 쓰는 계정도 지울 수 있다: 다른 계정이 있으면 그 계정으로 바꾸고, 마지막 계정이면 로그아웃한다
+          const all = listClaudeAccounts();
+          let next = null;
+          if (all.find((x) => x.id === id)?.active) {
+            if (projectRuns.size) return send(res, 409, { error: '답변이 진행 중이에요. 끝난 뒤에 지워 주세요.' });
+            next = all.find((x) => !x.active) || null;
+            try {
+              if (next) switchClaudeAccount(next.id);
+              else claudeSignOut();
+            } catch (e) { return send(res, 400, { error: e.message }); }
+          }
           try { fs.unlinkSync(path.join(ACCT_DIR, id + '.json')); } catch {}
+          return send(res, 200, { accounts: listClaudeAccounts(), switched: next ? next.email : '', signedOut: !!(all.find((x) => x.id === id)?.active && !next) });
         }
         return send(res, 200, { accounts: listClaudeAccounts() });
       }
@@ -5386,7 +5451,13 @@ const server = http.createServer(HTTP_OPTS, async (req, res) => {
         else if (b.action === 'remove') {
           const id = String(b.id || '');
           if (!/^\w{1,40}$/.test(id)) return send(res, 400, { error: '알 수 없는 계정' });
-          if (id === saveCodexAccount()) return send(res, 400, { error: '지금 쓰는 계정은 지울 수 없어요.' });
+          // 지금 쓰는 계정도 지울 수 있다: 다른 계정이 있으면 그 계정으로 바꾸고, 마지막 계정이면 로그아웃한다
+          if (id === saveCodexAccount()) {
+            if (projectRuns.size) return send(res, 409, { error: '답변이 진행 중이에요. 끝난 뒤에 지워 주세요.' });
+            const next = cxAcctFiles().map((n) => n.slice(0, -5)).find((x) => x !== id);
+            if (next) { try { switchCodexAccount(next); } catch (err) { return send(res, 400, { error: err.message }); } }
+            else { codexLoginStop(); await new Promise((r) => codexLogout(r)); fs.rmSync(CODEX_AUTH, { force: true }); }
+          }
           try { fs.unlinkSync(path.join(CX_ACCT_DIR, id + '.json')); } catch {}
         } else if (b.action === 'usage') return send(res, 200, { usage: codexAccountsUsage() });
         return send(res, 200, codexState());
