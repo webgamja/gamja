@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "id": "2026-12-02",
+      "ko": [
+        "입력창의 사용량 버튼이 글을 쓰기 전에도 항상 보여요"
+      ],
+      "en": [
+        "The usage button in the message box now always shows, even before you start typing"
+      ]
+    },
+    {
       "id": "2026-11-30",
       "ko": [
         "크루를 대화로 만들 수 있어요. 크루 탭 › 크루 만들기 › 대화로 만들기를 누르면 도우미가 몇 가지 물어보고 크루를 대신 써 줘요",

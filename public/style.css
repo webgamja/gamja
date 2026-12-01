@@ -245,8 +245,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .usage-warn .uw-text { flex: 1; min-width: 0; }
 .usage-warn .uw-go { flex: none; border: 0; border-radius: 999px; padding: 6px 12px; background: #e0533c; color: #fff; font: inherit; font-size: 12.5px; font-weight: 700; }
 .usage-warn .uw-x { flex: none; border: 0; background: transparent; color: inherit; font-size: 15px; width: 28px; height: 28px; padding: 0; }
-/* 한 줄로 쉬는 동안에는 게이지를 숨기고, 글을 쓰기 시작해 버튼들이 아래 줄로 내려가면(multiline) 보인다. 받아쓰기·음성 대화 중에는 숨긴다 */
-.composer-box:not(.multiline) #usageBtn, .composer-box:has(#micBtn.listening) #usageBtn, .composer-box.voice-live #usageBtn, body.voice-on #usageBtn { display: none; }
+/* 사용량 게이지는 1:1 방에서 항상 보인다. 받아쓰기·음성 대화 중에만 숨긴다 */
+.composer-box:has(#micBtn.listening) #usageBtn, .composer-box.voice-live #usageBtn, body.voice-on #usageBtn { display: none; }
 .composer-actions { position: relative; }
 /* 계정 변경 시트의 계정 줄 */
 .gs .acct-sheet { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 14px; max-height: 55vh; overflow: auto; }
