@@ -269,6 +269,19 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gs .acct-row.on .ar-check { border: 0; opacity: 1; background: var(--gs-acc) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.2l3 3 6-6.4' stroke='%232b2418' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/100% no-repeat; } }
 :root[data-theme="dark"] .gs .acct-row.on .ar-check { border: 0; opacity: 1; background: var(--gs-acc) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.2l3 3 6-6.4' stroke='%232b2418' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/100% no-repeat; }
 .gs .acct-row .ar-use b { display: block; }
+.gs .acct-row { align-items: flex-start; }
+.gs .acct-row .ar-check { margin-top: 2px; }
+.gs .acct-row .ar-top { margin-bottom: 6px; }
+.gs .acct-row .ar-top b.ar-id { display: block; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+.gs .acct-row .ar-dom { font-weight: 500; color: var(--gs-sub); }
+.gs .acct-row .ar-top small.ar-on { margin-left: auto; color: var(--gs-acc); font-weight: 800; white-space: nowrap; }
+.gs .acct-row .ar-bar { display: grid; grid-template-columns: 38px 1fr 38px auto; align-items: center; gap: 8px; font-size: 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.gs .acct-row .ar-bar .ar-lb { color: var(--gs-sub); white-space: nowrap; }
+.gs .acct-row .ar-track { display: block; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--gs-sub) 22%, transparent); overflow: hidden; }
+.gs .acct-row .ar-track i { display: block; height: 100%; border-radius: 3px; }
+.gs .acct-row .ar-bar b { display: block; font-size: 12px; font-weight: 800; text-align: right; }
+.gs .acct-row .ar-bar b.ar-none { color: var(--gs-sub); font-weight: 600; }
+.gs .acct-row .ar-bar small { display: block; min-width: 92px; color: var(--gs-sub); white-space: nowrap; text-align: right; }
 /* 둥근 상자 하나 (ChatGPT식). 한 줄일 때: ＋ [입력] 🎤 ➤ / 여러 줄일 때: [입력] 아래 줄에 ＋ … 🎤 ➤ */
 .composer-box { background: var(--input-bg); border-radius: 22px; padding: 4px; }
 .composer-main {

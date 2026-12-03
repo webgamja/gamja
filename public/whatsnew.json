@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "id": "2026-12-03",
+      "ko": [
+        "입력창의 사용량 버튼을 누르면 두뇌별 계정마다 5시간·주간 사용량과 초기화 시각이 한눈에 보여요. 다른 계정을 누르면 바로 바뀌어요",
+        "계정 메일은 @ 앞 아이디만 짧게 보여요. 길게 누르면 전체 주소가 보여요"
+      ],
+      "en": [
+        "Tap the usage button in the message box to see each account's 5-hour and weekly usage and reset times, by brain. Tap another account to switch",
+        "Account emails now show just the part before @. Long-press to see the full address"
+      ]
+    },
+    {
       "id": "2026-12-02",
       "ko": [
         "입력창의 사용량 버튼이 글을 쓰기 전에도 항상 보여요"

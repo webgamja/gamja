@@ -5261,7 +5261,7 @@
     text.append(strong, rest.length ? ' · ' + rest.join(' · ') : '');
     const go = document.createElement('button');
     go.type = 'button'; go.className = 'uw-go'; go.textContent = T('us.switch');
-    go.onclick = () => openStrip(top.b);
+    go.onclick = () => { if (document.activeElement === els.input) els.input.blur(); openAcctSheet(top.b); };
     const x = document.createElement('button');
     x.type = 'button'; x.className = 'uw-x'; x.textContent = '✕'; x.setAttribute('aria-label', T('us.close'));
     x.onclick = () => {
@@ -5355,7 +5355,7 @@
       if (brain === 'codex') await api('/api/auth/codex', { action: 'switch', id: a.id });
       else await api('/api/auth/claude/accounts', { action: 'switch', id: a.id });
     } catch (err) { return toast(err.message); } finally { stripBusy = false; }
-    toast(T('ag.switchedTo', { email: a.email }), T('ag.appliesAll', { brain: UB_NAME[brain] }));
+    toast(T('ag.switchedTo', { email: acctShortText(a.email) }), T('ag.appliesAll', { brain: UB_NAME[brain] }));
     closeStrip();
     if (brain === 'codex') refreshAi();
     forgetUsage(brain);
@@ -5364,10 +5364,32 @@
   // 칩 줄·경고 줄·링의 버튼은 닿는 순간(pointerdown)의 기본 동작만 막아 입력창 포커스(키보드)를 지키고, 동작은 손가락을 뗀 뒤(click)에 한다
   // (닿는 순간 시트를 열면 손가락 아래에 깔린 시트 바탕이 뒤따르는 click을 받아 바로 닫혀 버린다)
   for (const id of ['usageBtn', 'usageStrip', 'usageWarn']) $(id).addEventListener('pointerdown', (e) => { if (!e.button && e.target.closest('button')) e.preventDefault(); });
-  $('usageBtn').onclick = () => { if (!usageRoom) return; if (stripB) closeStrip(); else openStrip(usageRoom); };
+  // 사용량 링을 누르면 사용량·계정 시트 (두뇌별 계정마다 5시간·주간 사용량과 초기화 시각)
+  $('usageBtn').onclick = () => { if (!usageRoom) return; closeStrip(); if (document.activeElement === els.input) els.input.blur(); openAcctSheet(usageRoom); };
   function usageWhen(u, withDate) { // 계정 시트의 초기화 시각 (짧게)
     const d = new Date(u && u.resetsAt), p2 = (n) => String(n).padStart(2, '0');
     return isNaN(d) || !u.resetsAt ? '' : (withDate ? `${d.getMonth() + 1}/${d.getDate()} ` : '') + `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  }
+  // 메일 주소는 @ 앞 아이디만 (abc@…). 같은 아이디가 다른 도메인에 또 있으면 도메인 앞 두 글자까지 (abc@gm…)
+  function acctShort(email, peers) {
+    const at = String(email || '').indexOf('@');
+    if (at < 0) return { id: String(email || ''), rest: '' };
+    const id = email.slice(0, at), dom = email.slice(at + 1);
+    const dup = (peers || []).some((x) => x && x !== email && x.slice(0, x.indexOf('@')) === id);
+    return { id, rest: dup ? '@' + dom.slice(0, 2) + '…' : '@…' };
+  }
+  const acctShortText = (email, peers) => { const x = acctShort(email, peers); return x.id + x.rest; };
+  function usageLeft(u) { // 5시간: "2시간 10분 후"
+    const T = window.GAMJA_I18N.t, ms = Date.parse(u && u.resetsAt) - Date.now();
+    if (!(ms > 0)) return '';
+    const m = Math.max(1, Math.round(ms / 60000)), h = Math.floor(m / 60), r = m % 60;
+    return T('ag.in', { t: h ? T('uv.hours', { n: h }) + (r ? ' ' + T('uv.mins', { n: r }) : '') : T('uv.mins', { n: m }) });
+  }
+  function usageOn(u) { // 주간: "12/6(토) 09:00"
+    const d = new Date(u && u.resetsAt);
+    if (!u || !u.resetsAt || isNaN(d)) return '';
+    const wd = new Intl.DateTimeFormat(window.GAMJA_I18N.lang === 'en' ? 'en' : 'ko', { weekday: 'short' }).format(d), p2 = (n) => String(n).padStart(2, '0');
+    return `${d.getMonth() + 1}/${d.getDate()}(${wd}) ${p2(d.getHours())}:${p2(d.getMinutes())}`;
   }
   // 계정 변경 시트: 위의 알약에서 두뇌(연결된 것만)를 고르고, 아래 목록에서 계정을 누르면 바로 그 계정으로 바뀐다
   function openAcctSheet(r) {
@@ -5402,7 +5424,7 @@
       const started = roomAgent ? !!roomAgent.locked : !els.messages.querySelector('.empty');
       const newRoom = brain !== home && started;
       if (newRoom) {
-        const ok = await gSheet({ title: T('ag.newRoomTitle', { brain: NAME[brain] }), message: T('ag.newRoomMsg', { from: NAME[home], brain: NAME[brain], email: a.email }), ok: T('ag.newRoomOk') });
+        const ok = await gSheet({ title: T('ag.newRoomTitle', { brain: NAME[brain] }), message: T('ag.newRoomMsg', { from: NAME[home], brain: NAME[brain], email: acctShortText(a.email) }), ok: T('ag.newRoomOk') });
         if (!ok) return;
       }
       busy = true;
@@ -5428,11 +5450,11 @@
         const titles = getRoomTitles();
         titles[nr.room] = defaultRoomTitle(crew);
         store.set('cc:roomTitle', titles);
-        toast(T('ag.switchedTo', { email: a.email }));
+        toast(T('ag.switchedTo', { email: acctShortText(a.email) }));
         selectProject(nr.room);
         return;
       }
-      toast(T('ag.switchedTo', { email: a.email }), T('ag.appliesAll', { brain: NAME[brain] }));
+      toast(T('ag.switchedTo', { email: acctShortText(a.email) }), T('ag.appliesAll', { brain: NAME[brain] }));
       if (brain === 'codex') refreshAi();
       forgetUsage(brain);
       refreshUsage(true);
@@ -5441,6 +5463,22 @@
     // 시안3: 두뇌 구분 없이 한 목록 (이 방 두뇌 먼저). 계정마다 두뇌 칩을 붙이고, 체크는 이 방 두뇌에서 쓰는 계정 하나만
     function draw() {
       list.textContent = '';
+      const peers = [home, other].flatMap((b) => (data[b] && data[b].ready ? data[b].accounts.map((a) => a.email) : []));
+      // 한 줄: 남은 막대 + % + 초기화 (5시간은 남은 시간, 주간은 날짜·시각)
+      const bar = (label, x, loading, abs) => {
+        const line = el('span', 'ar-bar');
+        line.append(el('span', 'ar-lb', label));
+        const track = el('span', 'ar-track'), fill = el('i');
+        const p = x ? usagePct(x) : null;
+        fill.style.width = (p || 0) + '%';
+        fill.style.background = usageColorOf(p || 0);
+        track.append(fill);
+        const pct = el('b', p == null ? 'ar-none' : '', x ? `${p || 0}%` : loading ? '…' : '–');
+        if (p != null) pct.style.color = usageColorOf(p);
+        const when = x ? (x.idle || !x.resetsAt ? window.GAMJA_I18N.t('ag.notStarted') : abs ? usageOn(x) : usageLeft(x)) : '';
+        line.append(track, pct, el('small', '', when));
+        return line;
+      };
       for (const b of [home, other]) {
         const d = data[b];
         if (!d || !d.ready) continue; // 연결된 두뇌만
@@ -5448,20 +5486,23 @@
           const on = b === home && a.active;
           const row = el('button', 'acct-row' + (on ? ' on' : ''));
           row.type = 'button';
+          row.title = a.email;
           row.append(el('span', 'ar-check'));
           const info = el('span', 'ar-info');
           const top = el('span', 'ar-top');
           top.append(el('span', 'ar-brain ' + b, NAME[b]));
+          const nm = el('b', 'ar-id'), sh = acctShort(a.email, peers);
+          nm.append(sh.id, el('span', 'ar-dom', sh.rest));
+          top.append(nm);
           if (a.plan) top.append(el('small', '', a.plan));
-          info.append(top, el('b', '', a.email));
+          if (on) top.append(el('small', 'ar-on', T('ag.inUse')));
+          // 사용량: 계정별 값이 오기 전에는 지금 계정만 방 값으로 먼저
+          const u = (d.usage && d.usage[a.id]) || (b === r.brain && a.active && r.now ? r.now : null);
+          const loading = !d.usage;
+          info.append(top, bar(T('ag.h5'), u && u.d, loading, false), bar(T('uv.w'), u && u.w, loading, true));
           row.append(info);
-          const u = d.usage ? d.usage[a.id] : undefined, x = u && u.d;
-          const use = el('span', 'ar-use');
-          use.append(el('small', on ? 'ar-on' : '', on ? T('ag.inUse') : '\u00a0'));
-          if (x) { const pct = el('b', '', `${T('uv.d')} ${x.pct}%`); pct.style.color = usageColorOf(x.pct); use.append(pct); }
-          else use.append(el('b', 'ar-none', d.usage ? '–' : '…'));
-          row.append(use);
           if (!on) row.onclick = () => pick(b, a);
+          row.addEventListener('contextmenu', (e) => { e.preventDefault(); toast(a.email); }); // 길게 누르면 전체 주소
           list.append(row);
         }
       }
