@@ -855,10 +855,26 @@ async function claudeAccountsUsage() {
       if (!r.ok) return;
       const j = await r.json();
       const pick = (x) => (x && typeof x.utilization === 'number' ? (x.resets_at ? { pct: Math.round(x.utilization), resetsAt: x.resets_at } : { pct: 0, resetsAt: '', idle: true }) : null);
-      out[n.slice(0, -5)] = { d: pick(j.five_hour), w: pick(j.seven_day) };
+      const id = n.slice(0, -5), u = { d: pick(j.five_hour), w: pick(j.seven_day) };
+      out[id] = u;
+      if (u.d || u.w) rememberUsage(id, { ...(u.d || { pct: 0, resetsAt: '', idle: true }), ...(u.w ? { w: u.w } : {}) });
     } catch {}
   }));
+  // 열쇠가 만료돼 묻지 못한 계정: 마지막으로 잰 값을 stale로 (언제 잰 값인지 at과 함께). 초기화 시각이 지난 칸은 0%
+  for (const n of names) {
+    const id = n.slice(0, -5), L = usageRec[id];
+    if (out[id] || !L) continue;
+    const past = (x) => x && x.resetsAt && Date.parse(x.resetsAt) <= Date.now();
+    const zero = { pct: 0, resetsAt: '', idle: true };
+    out[id] = { d: past(L) || L.idle ? zero : { pct: L.pct, resetsAt: L.resetsAt }, w: L.w ? (past(L.w) ? zero : L.w) : null, stale: true, at: L.at || 0 };
+  }
   return out;
+}
+// 계정별 마지막 사용량을 data/usage-now.json에 남긴다 (최근 계정 20개만)
+function rememberUsage(acct, d) {
+  usageRec[acct] = { ...d, at: Date.now() };
+  usageRec = Object.fromEntries(Object.entries(usageRec).sort((a, b) => b[1].at - a[1].at).slice(0, 20));
+  try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(USAGE_NOW_FILE, JSON.stringify(usageRec)); } catch {}
 }
 // 입력창 뒤 5시간 사용량: 지금 쓰는 Claude 계정의 5시간 한도만, 1분 동안은 받아 둔 값을 쓴다 (화면이 여러 개여도 1분에 한 번만 묻는다)
 // 계정별 마지막 값은 data/usage-now.json에 남긴다. 같은 계정이면 채팅방에 들어오자마자 그 값을 먼저 보여 주고, 뒤에서 새로 받는다
@@ -906,12 +922,7 @@ function claudeNowUsage() {
       if (L.w) d.w = past(L.w) ? { pct: 0, resetsAt: '', idle: true } : L.w;
       d.stale = true;
     }
-    if (d && acct && !d.stale) {
-      usageRec[acct] = { ...d, at: Date.now() };
-      const keep = Object.entries(usageRec).sort((a, b) => b[1].at - a[1].at).slice(0, 20); // 최근 계정 20개만
-      usageRec = Object.fromEntries(keep);
-      try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(USAGE_NOW_FILE, JSON.stringify(usageRec)); } catch {}
-    }
+    if (d && acct && !d.stale) rememberUsage(acct, d);
     if (nowUsage.acct === acct) nowUsage = { acct, at: Date.now(), d, p: null };
     return d;
   })();

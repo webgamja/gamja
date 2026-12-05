@@ -5639,13 +5639,15 @@
   }
   function paintUsage(r) {
     const btn = $('usageBtn');
-    usageRoom = r && (r.accounts || []).length ? r : null;
-    const dp = usagePct(((r && r.now) || {}).d);
+    // 그룹 방은 참여자 두뇌 중 가장 많이 쓴 것의 5시간 값으로 링을 그린다
+    const gb = r && r.group ? (r.brains || []).filter((x) => (x.accounts || []).length) : [];
+    usageRoom = r && (r.group ? gb.length : (r.accounts || []).length) ? r : null;
+    const dp = r && r.group ? gb.reduce((m, x) => { const p = usagePct(((x.now) || {}).d); return p != null && (m == null || p > m) ? p : m; }, null) : usagePct(((r && r.now) || {}).d);
     const fg = btn.querySelector('.ur-fg');
     fg.setAttribute('stroke-dasharray', `${dp || 0} 100`);
     btn.style.setProperty('--uc', ringColorOf(dp || 0));
     btn.querySelector('.ur-num').textContent = dp == null ? '0' : Math.round(dp);
-    btn.classList.toggle('hidden', !usageRoom || !!(r && r.group));
+    btn.classList.toggle('hidden', !usageRoom);
     paintWarn(r);
     if (stripB) { // 열린 칩 줄은 새 값으로 다시 그린다 (지금 계정이 바뀌었을 수 있다)
       const nb = r && r.brain === stripB.brain ? r : r && (r.brains || []).find((x) => x.brain === stripB.brain);
@@ -5809,17 +5811,24 @@
   // 계정 변경 시트: 위의 알약에서 두뇌(연결된 것만)를 고르고, 아래 목록에서 계정을 누르면 바로 그 계정으로 바뀐다
   function openAcctSheet(r) {
     const T = window.GAMJA_I18N.t, NAME = { claude: 'Claude', codex: 'Codex' };
-    const home = r.brain === 'codex' ? 'codex' : 'claude', other = home === 'codex' ? 'claude' : 'codex';
+    // 보여 줄 두뇌: 1:1 방은 이 방 두뇌 하나, 그룹 방은 참여자들이 쓰는 두뇌들 (다른 두뇌로 바꾸기는 새 채팅에서. 사용자 요청)
+    const src = r.group ? (r.brains || []) : [r];
+    const brains = src.map((x) => (x.brain === 'codex' ? 'codex' : 'claude')).filter((b, i, a) => a.indexOf(b) === i).sort();
+    const who = {};
+    for (const x of src) who[x.brain === 'codex' ? 'codex' : 'claude'] = x.members || [];
     if (gsOpen) gsOpen.close(false);
     const bg = document.createElement('div');
     bg.className = 'gs-bg';
-    bg.innerHTML = '<div class="gs acct-gs" role="dialog" aria-modal="true"><h2></h2><p class="ag-sub"></p><div class="acct-sheet"></div><div class="gs-btns"><button class="gs-cancel" type="button"></button></div></div>';
+    bg.innerHTML = '<div class="gs acct-gs" role="dialog" aria-modal="true"><h2></h2><p class="ag-sub"></p><div class="acct-sheet"></div><p class="ag-sub ag-foot"></p><div class="gs-btns"><button class="gs-cancel" type="button"></button></div></div>';
     bg.querySelector('h2').textContent = T('ag.title');
     bg.querySelector('.ag-sub').textContent = T('ag.sub');
+    const foot = bg.querySelector('.ag-foot');
+    if (r.group) foot.remove(); else foot.textContent = T('ag.otherAi');
     bg.querySelector('.gs-cancel').textContent = T('sheet.close');
     const list = bg.querySelector('.acct-sheet');
-    // 이 방 두뇌는 말풍선이 받아 둔 계정 목록으로 바로 그리고, 계정별 사용량은 뒤에서 채운다
-    const data = { [home]: { ready: true, accounts: r.accounts || [], usage: r.usage || null } };
+    // 말풍선이 받아 둔 계정 목록으로 바로 그리고, 계정별 사용량은 뒤에서 채운다
+    const data = {};
+    for (const x of src) data[x.brain === 'codex' ? 'codex' : 'claude'] = { ready: true, accounts: x.accounts || [], usage: x.usage || null, now: x.now || null };
     let busy = false;
     const close = () => {
       if (!bg.isConnected || bg.classList.contains('out')) return;
@@ -5828,57 +5837,27 @@
       if (gsOpen && gsOpen.bg === bg) gsOpen = null;
     };
     const load = (b) => api('/api/usage/accounts?brain=' + b)
-      .then((d) => { data[b] = d; })
+      .then((d) => { data[b] = { ...d, now: data[b] && data[b].now }; })
       .catch(() => { if (data[b]) data[b].usage = data[b].usage || {}; })
       .finally(() => { if (bg.isConnected) draw(); });
+    // 계정을 누르면 그 두뇌의 사용 계정만 바뀐다 (그 두뇌를 쓰는 모든 방에 적용)
     async function pick(brain, a) {
       if (busy) return;
-      const room = project;
-      // 다른 두뇌의 계정: 대화를 시작한 방은 두뇌를 바꿀 수 없어서 그 두뇌로 새 채팅방을 연다 (시작 전인 방은 이 방의 두뇌를 바꾼다)
-      // 두뇌 정보가 없는 예전 방(roomAgent null)은 대화가 있으면(빈 화면이 아니면) 시작한 방으로 본다 (감자알이 늘 Claude로 돌린다)
-      const started = roomAgent ? !!roomAgent.locked : !els.messages.querySelector('.empty');
-      const newRoom = brain !== home && started;
-      if (newRoom) {
-        const ok = await gSheet({ title: T('ag.newRoomTitle', { brain: NAME[brain] }), message: T('ag.newRoomMsg', { from: NAME[home], brain: NAME[brain], email: acctShortText(a.email) }), ok: T('ag.newRoomOk') });
-        if (!ok) return;
-      }
       busy = true;
       try {
         if (brain === 'codex') await api('/api/auth/codex', { action: 'switch', id: a.id });
         else await api('/api/auth/claude/accounts', { action: 'switch', id: a.id });
-        if (brain !== home && !newRoom) {
-          store.set('cc:lastBrain', brain);
-          if (roomAgent && room === project) roomAgent = (await api('/api/room-agent', { room, brain })).agent;
-        }
       } catch (err) { busy = false; return toast(err.message); }
       close();
-      if (newRoom) {
-        if (brain === 'codex') refreshAi();
-        forgetUsage(brain);
-        store.set('cc:lastBrain', brain);
-        const crew = crewOf(room);
-        if (!crew || !ROOM_CREATE_ENABLED) { openNewChat(); ncBrain = brain; renderNcForm(); return; } // 크루를 모르는 방(그룹 방 등)은 새 채팅 화면에서 고르게
-        let nr;
-        try { nr = await api('/api/rooms', { crews: [crew], brain }); } catch (err) { return toast(err.message); }
-        window.gaTrack('new_chat', { kind: 'crew' });
-        rememberRoomCrew(nr.room, crew);
-        const titles = getRoomTitles();
-        titles[nr.room] = defaultRoomTitle(crew);
-        store.set('cc:roomTitle', titles);
-        toast(T('ag.switchedTo', { email: acctShortText(a.email) }));
-        selectProject(nr.room);
-        return;
-      }
       toast(T('ag.switchedTo', { email: acctShortText(a.email) }), T('ag.appliesAll', { brain: NAME[brain] }));
       if (brain === 'codex') refreshAi();
       forgetUsage(brain);
       refreshUsage(true);
     }
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-    // 시안3: 두뇌 구분 없이 한 목록 (이 방 두뇌 먼저). 계정마다 두뇌 칩을 붙이고, 체크는 이 방 두뇌에서 쓰는 계정 하나만
     function draw() {
       list.textContent = '';
-      const peers = [home, other].flatMap((b) => (data[b] && data[b].ready ? data[b].accounts.map((a) => a.email) : []));
+      const peers = brains.flatMap((b) => (data[b] && data[b].ready ? data[b].accounts.map((a) => a.email) : []));
       // 한 줄: 남은 막대 + % + 초기화 (5시간은 남은 시간, 주간은 날짜·시각)
       const bar = (label, x, loading, abs) => {
         const line = el('span', 'ar-bar');
@@ -5894,12 +5873,15 @@
         line.append(track, pct, el('small', '', when));
         return line;
       };
-      // 순서는 늘 같게: 두뇌 A→Z(Claude→Codex), 그 안에서 계정 주소 A→Z (방 두뇌·지금 쓰는 계정에 따라 바뀌지 않게. 사용자 요청)
-      const rows = ['claude', 'codex'].flatMap((b) => (data[b] && data[b].ready ? data[b].accounts.map((a) => ({ b, a, d: data[b] }))
-        .sort((x, y) => String(x.a.email || '').toLowerCase().localeCompare(String(y.a.email || '').toLowerCase())) : [])); // 연결된 두뇌만
-      for (const { b, a, d } of rows) {
-        {
-          const on = b === home && a.active;
+      // 순서는 늘 같게: 두뇌 A→Z(Claude→Codex), 그 안에서 계정 주소 A→Z
+      for (const b of brains) {
+        const d = data[b];
+        if (!d || !d.ready) continue;
+        // 그룹 방: 두뇌마다 "Claude · 감자·철수 사용 중" 머리줄
+        if (r.group) list.append(el('div', 'ag-head', (who[b] || []).length ? T('ag.groupHead', { brain: NAME[b], names: who[b].join('·') }) : NAME[b]));
+        const accts = [...d.accounts].sort((x, y) => String(x.email || '').toLowerCase().localeCompare(String(y.email || '').toLowerCase()));
+        for (const a of accts) {
+          const on = !!a.active;
           const row = el('button', 'acct-row' + (on ? ' on' : ''));
           row.type = 'button';
           row.title = a.email;
@@ -5913,9 +5895,16 @@
           if (a.plan) top.append(el('small', '', a.plan));
           if (on) top.append(el('small', 'ar-on', T('ag.inUse')));
           // 사용량: 계정별 값이 오기 전에는 지금 계정만 방 값으로 먼저
-          const u = (d.usage && d.usage[a.id]) || (b === r.brain && a.active && r.now ? r.now : null);
+          const u = (d.usage && d.usage[a.id]) || (on && d.now ? d.now : null);
           const loading = !d.usage;
           info.append(top, bar(T('ag.h5'), u && u.d, loading, false), bar(T('uv.w'), u && u.w, loading, true));
+          // 열쇠가 만료돼 지금 못 물어본 계정: 마지막으로 잰 값과 그 시각 (감자 밖에서 썼다면 실제보다 낮을 수 있다)
+          if (u && u.stale) {
+            row.classList.add('stale');
+            const m = Math.max(1, Math.round((Date.now() - (u.at || 0)) / 60000)), h = Math.floor(m / 60), dd = Math.floor(h / 24);
+            const ago = !u.at ? '' : dd ? T('uv.days', { n: dd }) : h ? T('uv.hours', { n: h }) : T('uv.mins', { n: m });
+            info.append(el('small', 'ar-stale', ago ? T('ag.checkedAgo', { t: ago }) : T('ag.checkedOld')));
+          }
           row.append(info);
           if (!on) row.onclick = () => pick(b, a);
           row.addEventListener('contextmenu', (e) => { e.preventDefault(); toast(a.email); }); // 길게 누르면 전체 주소
@@ -5927,8 +5916,7 @@
     document.body.appendChild(bg);
     gsOpen = { bg, close };
     draw();
-    load(home); // 계정별 사용량 (Claude는 계정마다 물어봐서 조금 걸린다)
-    load(other); // 다른 두뇌가 연결돼 있으면 그 계정들이 목록 아래에 붙는다
+    for (const b of brains) load(b); // 계정별 사용량 (Claude는 계정마다 물어봐서 조금 걸린다)
   }
 
   refreshUsage(true);

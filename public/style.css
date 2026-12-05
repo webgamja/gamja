@@ -257,6 +257,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .gs .acct-row .ar-info small, .gs .acct-row .ar-use small { display: block; font-size: 12px; color: var(--gs-sub); line-height: 1.45; }
 .gs .acct-row .ar-use { flex: none; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .gs .ag-sub { margin: -4px 0 12px; font-size: 12px; color: var(--gs-sub); }
+.gs .ag-foot { margin: -6px 0 12px; }
+.gs .ag-head { margin: 6px 2px 0; font-size: 13px; font-weight: 700; color: var(--gs-sub); }
+.gs .ag-head:first-child { margin-top: 0; }
 .gs .acct-row .ar-top { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
 .gs .acct-row .ar-top small { font-size: 12px; color: var(--gs-sub); }
 .gs .acct-row .ar-brain { flex: none; padding: 2px 9px; border-radius: 99px; font-size: 11px; font-weight: 800; line-height: 1.5; background: var(--chip-cl-bg); color: var(--chip-cl); }
@@ -282,6 +285,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .gs .acct-row .ar-bar b { display: block; font-size: 12px; font-weight: 800; text-align: right; }
 .gs .acct-row .ar-bar b.ar-none { color: var(--gs-sub); font-weight: 600; }
 .gs .acct-row .ar-bar small { display: block; min-width: 92px; color: var(--gs-sub); white-space: nowrap; text-align: right; }
+.gs .acct-row.stale .ar-bar .ar-track, .gs .acct-row.stale .ar-bar b { opacity: .55; }
+.gs .acct-row .ar-info small.ar-stale { margin-top: 2px; font-size: 11px; }
 /* 둥근 상자 하나 (ChatGPT식). 한 줄일 때: ＋ [입력] 🎤 ➤ / 여러 줄일 때: [입력] 아래 줄에 ＋ … 🎤 ➤ */
 .composer-box { background: var(--input-bg); border-radius: 22px; padding: 4px; }
 .composer-main {

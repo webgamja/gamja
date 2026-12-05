@@ -1,6 +1,17 @@
 {
   "entries": [
     {
+      "id": "2026-12-06",
+      "ko": [
+        "채팅방의 사용량 버튼: 일대일 방은 이 방이 쓰는 AI의 계정만 보여요 (다른 AI는 새 채팅을 만들 때 골라요). 그룹 방에도 사용량 버튼이 생겨서, 참여자들이 쓰는 AI별로 계정과 사용량을 볼 수 있어요",
+        "사용량 창에서 지금 안 쓰는 Claude 계정도 사용량이 보여요. 실시간으로 못 물어보는 계정은 마지막으로 확인한 값을 흐리게 보여 주고, 언제 확인했는지 같이 알려 줘요 (초기화 시각이 지났으면 0%)"
+      ],
+      "en": [
+        "Chat usage button: 1:1 chats now list only the accounts of the AI that chat uses (pick another AI when starting a new chat). Group chats now have the usage button too, showing accounts and usage for each AI the members use",
+        "The usage sheet now shows usage for Claude accounts you are not using right now too. When an account cannot be checked live, its last known value is shown dimmed with when it was checked (0% once the reset time has passed)"
+      ]
+    },
+    {
       "id": "2026-12-03-2",
       "ko": [
         "크루가 사진으로 세로 릴스·쇼츠 영상(흐린 배경, 부드러운 전환, 자막)을 만들 수 있어요",
