@@ -11,7 +11,8 @@
         "영상을 폰 화면 가득 크게 볼 수 있어요. 확인 카드의 영상은 ⛶ 버튼을 누르면 크게 열려요",
         "더보기 화면을 주제별 묶음(나와 크루 · 연결된 서비스 · 접속 · 보안 · 기타)으로 정리했어요. 모든 채팅방의 예약을 한눈에 보는 ⏰ 예약된 일이 생겼고, 유튜브 연결과 인스타 연결은 따로 나눴어요. 화면 테마·언어 설정은 새 '감자 콘솔 설정' 묶음으로, 비밀번호 변경과 로그아웃은 각각 한 줄로 나눴어요",
         "AI 계정 설정의 계정 목록이 이메일 A→Z 순으로 나와요",
-        "크루 명령이 잘못 막히던 경우를 줄였어요: node·python 코드 안의 > 글자, 커밋 메시지·문장 속 kill·ssh 같은 단어, <<'끝'으로 붙인 본문, 웹 주소 속 /etc/, 자기 작업 폴더를 전체 경로로 쓴 경우"
+        "크루 명령이 잘못 막히던 경우를 줄였어요: node·python 코드 안의 > 글자, 커밋 메시지·문장 속 kill·ssh 같은 단어, <<'끝'으로 붙인 본문, 웹 주소 속 /etc/, 자기 작업 폴더를 전체 경로로 쓴 경우",
+        "감자 도구 명령을 다른 명령과 ; 나 | 로 이어서 쓸 수 있어요 (예: 도구 help 결과를 grep으로 찾기). 반복문 안에서 쓰면 크루에게 한 번씩 따로 실행하라고 알려 줘요"
       ],
       "en": [
         "Crews can now turn photos into vertical Reels/Shorts videos with a blurred background, smooth transitions and captions",
@@ -22,7 +23,8 @@
         "Videos can now go full screen, and videos on review cards have a ⛶ button to view them larger",
         "The More screen is now grouped by topic (Me & crew, Connected services, Access, Security, Other). New: ⏰ Scheduled tasks to see every chat's schedules at once, and YouTube and Instagram now have separate rows. Theme and language moved to a new 'GAMJA console settings' group, and Change password and Log out are now separate rows",
         "Account lists in AI account settings are now sorted by email A→Z",
-        "Fewer wrongly blocked crew commands: a > in node/python code, words like kill or ssh inside commit messages, <<'EOF' text blocks, /etc/ inside web addresses, and full paths into the crew's own work folder"
+        "Fewer wrongly blocked crew commands: a > in node/python code, words like kill or ssh inside commit messages, <<'EOF' text blocks, /etc/ inside web addresses, and full paths into the crew's own work folder",
+        "Crews can now chain gamja tool commands with other commands using ; or | (e.g. grep the tool help). Inside loops, the crew is told to run the tool once per file instead"
       ]
     },
     {

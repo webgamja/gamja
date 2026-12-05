@@ -252,6 +252,37 @@ function splitSegs(text, sh) {
   out.push(sh.nobody.slice(last));
   return out;
 }
+// 이어진 명령 중 감자 도구 명령 부분을 true로 바꾼 글 (도구 부분이 하나라도 모양이 틀리거나 없으면 null).
+// 나누는 위치는 따옴표 밖에서만 찾고, $( 나 ` 가 있으면 하지 않는다. 도구 뒤의 2>&1, 2>/dev/null은 허용
+function splitMake(text, guardDirs, cwd) {
+  const appDir = guardDirs[0];
+  if (!appDir || /`|\$\(/.test(text)) return null;
+  const prefix = `node ${appDir}/tools/gamja-make.js`;
+  const sh = maskShell(text);
+  if (!sh || sh.nobody !== text) return null;
+  const SEP = /&&|\|\||[;|\n]|(?<![<>])&/g;
+  const parts = []; let last = 0, m;
+  while ((m = SEP.exec(sh.masked))) { parts.push([last, m.index, m[0]]); last = m.index + m[0].length; }
+  parts.push([last, text.length, ""]);
+  if (parts.length < 2) return null;
+  let out = "", pos = 0, found = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const [a, b, sep] = parts[i];
+    const seg = text.slice(a, b);
+    const body = seg.trim();
+    if (!body.startsWith(prefix)) continue;
+    // 도구의 출력을 받는 쪽은 읽기만 하는 프로그램(grep·head 등)이어야 한다 (출력을 sh 등에 넘겨 실행하지 못하게)
+    if (sep === "|") {
+      const next = parts[i + 1] && text.slice(parts[i + 1][0], parts[i + 1][1]).trim().split(/\s+/)[0].replace(/^.*\//, "");
+      if (!READONLY.has(next || "")) return null;
+    }
+    const core = body.replace(/\s+2>(&1|\/dev\/null)\s*$/, "");
+    if (!isMakeCmd(core, guardDirs, cwd)) return null;
+    out += text.slice(pos, a) + " true "; pos = b; found++;
+  }
+  if (!found) return null;
+  return out + text.slice(pos);
+}
 function tier(cmd, guardDirs = [], depth = 0, opts = {}) {
   const text = String(cmd || '').trim();
   if (!text) return { tier: 'caution', why: '' };
@@ -260,6 +291,13 @@ function tier(cmd, guardDirs = [], depth = 0, opts = {}) {
   // 웹 주소(https://…/etc/… 등) 안의 글자는 이 폰의 파일이 아니라서 뺀다. ..이 든 주소는 폴더 경로로 쓰일 수 있어 그대로 본다
   if (PERM_SECRET.test(text.replace(WEB_URL, (u) => (u.includes("..") ? u : " ")))) return { tier: 'danger', why: '비밀번호·시스템 파일을 건드려요' };
   if (isMakeCmd(text, guardDirs, opts.cwd)) return { tier: 'safe', why: '' };
+  // 감자 도구 명령을 ; | && 로 다른 명령과 이은 경우: 도구 부분이 정확한 모양이면 그 자리를 true로 바꾸고 나머지를 같은 규칙으로 본다
+  const mk = depth < 3 && splitMake(text, guardDirs, opts.cwd);
+  if (mk) return tier(mk, guardDirs, depth + 1, opts);
+  // 반복문·변수 안의 감자 도구 명령은 막되, 크루가 고쳐서 다시 실행할 수 있게 방법을 알려 준다 ($f에는 감자알 폴더 경로도 들어갈 수 있어서)
+  if (guardDirs[0] && text.includes(`${guardDirs[0]}/tools/gamja-make.js`) && !text.startsWith(`node ${guardDirs[0]}/tools/gamja-make.js `)) {
+    return { tier: "danger", why: "감자 도구 명령 모양이 맞지 않아요", fix: "감자 도구 명령을 반복문(for·while)이나 변수($f 같은) 안에 넣어서 실행하지 않았어요. 위험해서 막은 게 아니라 형식 문제예요. 감자 도구 명령은 파일마다 한 번씩, 파일 이름을 직접 적어서 따로 실행하세요 (예: node " + guardDirs[0] + "/tools/gamja-make.js image insta/a.svg insta/a.png). 다른 명령과 ; 나 | 로 이어도 되지만, 도구 부분은 정해진 모양 그대로 쓰세요." };
+  }
   // 감자 도구 명령인데 모양이 틀린 경우(대개 맡길 일 문장을 따옴표 없이 씀): 막되, 크루가 고쳐서 다시 실행할 수 있게 방법을 알려 준다
   if (guardDirs[0] && text.startsWith(`node ${guardDirs[0]}/tools/gamja-make.js `)) {
     return { tier: 'danger', why: '감자 도구 명령 모양이 맞지 않아요', fix: '감자 도구 명령의 모양이 맞지 않아 실행하지 않았어요. 위험해서 막은 게 아니라 형식 문제예요. 맡길 일·제목 같은 문장은 통째로 큰따옴표로 감싸고(예: -- "성남 날씨를 한 줄로 써서 확인 카드로 보여 주세요"), 그 안에 $ ` \\ 는 쓰지 마세요. ; | & > 로 다른 명령을 붙이지 말고, 파일은 지금 폴더 안의 상대 경로로 쓰세요. 그렇게 고쳐서 한 번 다시 실행하세요.' };
