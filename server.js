@@ -2392,6 +2392,8 @@ function handleChat(req, res, body, opts = {}) {
   const permRules = [`Bash(${MAKE_CMD}:*)`, ...permRulesFor(crewOf(project))];
   const allowed = [ALLOWED_TOOLS, ...permRules].filter(Boolean).join(' ');
   if (allowed) args.push('--allowedTools', allowed);
+  // Claude 내장 예약 도구는 한 번 답하고 끝나는 감자 실행에서는 울리지 않는다. 감자 예약(schedule 명령)만 쓰게 막는다
+  args.push('--disallowedTools', 'CronCreate CronDelete CronList ScheduleWakeup RemoteTrigger');
   // 명령어 위험 수준: 안전한 명령은 묻지 않고 실행, 위험한 명령은 조용히 차단, 나머지(주의)는 기존처럼 허용 카드로 물어본다
   args.push('--settings', PERM_HOOK_SETTINGS(crewOf(project) === 'gamja')); // 감자를 고치는 gamja 방은 모든 명령을 허용 (사용자 결정)
 
@@ -2450,7 +2452,7 @@ function handleChat(req, res, body, opts = {}) {
 
   let child;
   try {
-    child = spawn(spawnCmd, spawnArgs, { cwd, env: { ...childEnv(), ...appEnv(cwd), ...gitEnv(project), ...(useCodex ? { GAMJA_PERM_RULES: JSON.stringify(permRules) } : {}) }, stdio: ['pipe', 'pipe', 'pipe'] });
+    child = spawn(spawnCmd, spawnArgs, { cwd, env: { ...childEnv(), ...appEnv(cwd), ...schedEnv(project), ...gitEnv(project), ...(useCodex ? { GAMJA_PERM_RULES: JSON.stringify(permRules) } : {}) }, stdio: ['pipe', 'pipe', 'pipe'] });
   } catch (e) {
     emit('error', { message: `${who} 실행 실패: ` + e.message });
     conv.messages.push({ role: 'error', text: errorText, ts: Date.now() });
@@ -2545,7 +2547,8 @@ function handleChat(req, res, body, opts = {}) {
         bot.install = [...new Set(needKits)].filter((id) => !kitInstalled(id)).map((id) => ({ id, name: TOOLKITS[id].name, size: TOOLKITS[id].size }));
         live.text = bot.text;
       }
-      emit('result', { sessionId: cxThread, isError: false, subtype: 'success', meta: bot.meta, durationMs, numTurns: 1, denials: [], denied: bot.denied, blocked: bot.blocked, install: bot.install });
+      bot.cards = takeCards(project);
+      emit('result', { sessionId: cxThread, isError: false, subtype: 'success', meta: bot.meta, durationMs, numTurns: 1, denials: [], denied: bot.denied, blocked: bot.blocked, install: bot.install, cards: bot.cards });
     }
   }
   child.stderr.on('data', (c) => { stderr += c.toString('utf8'); if (stderr.length > 8000) stderr = stderr.slice(-8000); });
@@ -2639,6 +2642,7 @@ function handleChat(req, res, body, opts = {}) {
           bot.text += `\n\n> ⚠️ 권한이 거부된 도구: ${[...new Set(denials)].map((x) => '`' + x + '`').join(', ')}`;
         }
         if (ev.is_error) errorText = ev.result || `오류 (${ev.subtype})`;
+        bot.cards = takeCards(project);
         emit('result', {
           sessionId: ev.session_id,
           isError: !!ev.is_error,
@@ -2650,6 +2654,7 @@ function handleChat(req, res, body, opts = {}) {
           denied: bot.denied,
           blocked: bot.blocked,
           install: bot.install,
+          cards: bot.cards,
           errorText: ev.is_error ? ev.result : undefined,
         });
         break;
@@ -2679,7 +2684,7 @@ function handleChat(req, res, body, opts = {}) {
     finished = true;
     clearInterval(heartbeat);
     running.delete(runId);
-    if (bot.text || bot.tools.length) { bot.ts = Date.now(); conv.messages.push(bot); } // 말풍선 시각 = 답변이 끝난 시각 (시작 시각이 아니라)
+    if (bot.text || bot.tools.length || bot.cards) { bot.ts = Date.now(); conv.messages.push(bot); } // 말풍선 시각 = 답변이 끝난 시각 (시작 시각이 아니라)
     if (conv.leaderSeen) conv.leaderSeen = Date.now(); // 여기까지는 방장의 기억에 있다
     if (errorText) conv.messages.push({ role: 'error', text: errorText, ts: Date.now(), ...(AUTH_ERR.test(errorText) ? { auth: true } : {}) });
     saveConv(project);
@@ -2775,7 +2780,7 @@ async function ghApi(method, p, body, token = gh && gh.token) {
   }
   return { status: r.status, data };
 }
-const GH_AUTH_MSG = 'GitHub 열쇠가 만료됐거나 취소됐어요. 더보기 › 연결 › GitHub에서 다시 연결해 주세요';
+const GH_AUTH_MSG = 'GitHub 열쇠가 만료됐거나 취소됐어요. 더보기 › GitHub에서 다시 연결해 주세요';
 const ghErr = (what, status) => (status === 401 ? GH_AUTH_MSG : `${what} (${status})`);
 async function ghForm(url, body) {
   const r = await fetch(url, {
@@ -2997,11 +3002,11 @@ function githubPrompt(project) {
     '- 원격 주소는 https://github.com/소유자/저장소.git 모양만 쓰세요. 열쇠(토큰)는 감자알이 자동으로 건네니, 토큰을 묻거나 주소·파일에 적지 마세요.',
     '- 그래서 올리기 전에 열쇠가 있는지 확인할 필요가 없어요. `gh auth status`, GH_TOKEN·GITHUB_TOKEN 같은 환경변수, `git config credential` 설정은 확인하지 말고 바로 git 명령을 쓰세요 (gh는 이 폰에 없고, 확인하면 허용을 물어 사용자를 번거롭게 해요).',
     '- 폴더마다 처음 한 번만 `git remote add origin https://github.com/소유자/저장소.git`(이미 있으면 `git remote set-url origin …`)로 연결하고, 그다음부터는 주소 없이 `git push` / `git pull`만 쓰세요. `-c` 같은 설정을 명령에 끼우지 마세요. 쓸 수 있는 저장소에 이렇게 하면 허용을 묻지 않고 바로 돼요.',
-    '- 새 저장소는 크루가 만들 수 없어요. 필요하면 사용자에게 "더보기 › 연결 › GitHub › 쓸 수 있는 저장소 › 새 저장소 만들기"로 만들어 달라고 안내하세요.',
+    '- 새 저장소는 크루가 만들 수 없어요. 필요하면 사용자에게 "더보기 › GitHub › 쓸 수 있는 저장소 › 새 저장소 만들기"로 만들어 달라고 안내하세요.',
     '- .env, 비밀번호·열쇠 파일, node_modules는 올리지 마세요 (.gitignore에 넣기).'];
   const pub = (g.mode === 'pick' ? g.repos : ghRepoCache.list).filter((r) => !r.private).map((r) => r.full);
   if (g.mode === 'pick') {
-    lines.push(`- 쓸 수 있는 저장소: ${g.repos.length ? g.repos.map((r) => `${r.full}(${r.private ? '비공개' : '공개'})`).join(', ') : '아직 없음'}. 이 밖의 저장소는 열쇠가 없어서 안 돼요. 다른 저장소가 필요하면 사용자에게 더보기 › 연결 › GitHub › 쓸 수 있는 저장소에서 골라 달라고 안내하세요.`);
+    lines.push(`- 쓸 수 있는 저장소: ${g.repos.length ? g.repos.map((r) => `${r.full}(${r.private ? '비공개' : '공개'})`).join(', ') : '아직 없음'}. 이 밖의 저장소는 열쇠가 없어서 안 돼요. 다른 저장소가 필요하면 사용자에게 더보기 › GitHub › 쓸 수 있는 저장소에서 골라 달라고 안내하세요.`);
   } else {
     lines.push(`- 사용자의 모든 저장소를 쓸 수 있어요.${pub.length ? ` 공개 저장소: ${pub.slice(0, 40).join(', ')}.` : ''}`);
   }
@@ -3178,10 +3183,260 @@ function appEnv(cwd) {
   if (!cwd || path.resolve(cwd) === __dirname) return {}; // 감자 자체를 고치는 방은 제외
   return { GAMJA_APP_URL: `http://127.0.0.1:${PORT}`, GAMJA_APP_ROOM: cwd, GAMJA_APP_KEY: appKey(cwd) };
 }
+
+// ⏰ 예약된 일: 정해 둔 요일·시각에 크루에게 일을 맡긴다. 크루는 등록을 "제안"만 하고(카드), 사용자가 눌러야 등록된다.
+// 크루가 만든 결과는 컨펌 카드로 올라오고, 사용자가 확정해야 다음 단계(게시 등)로 간다. 크루는 방마다 다른 열쇠로 자기 방 것만 다룬다
+const SCHED_FILE = path.join(DATA_DIR, 'schedules.json');
+const SCHED_DAYS = ['일', '월', '화', '수', '목', '금', '토'];
+const sched = (() => {
+  try {
+    const d = JSON.parse(fs.readFileSync(SCHED_FILE, 'utf8'));
+    return { items: Array.isArray(d.items) ? d.items : [], cards: d.cards && typeof d.cards === 'object' ? d.cards : {} };
+  } catch { return { items: [], cards: {} }; }
+})();
+// 📣 게시 계정 (유튜브·인스타): 확인 카드에서 "확정하고 올리기"를 누르면 감자알이 올린다. 열쇠는 data/social.json에만 있다
+const social = require('./tools/social').createSocial({ dataDir: DATA_DIR, port: PORT, env: TM.env });
+const SOCIAL_TARGETS = require('./tools/social').TARGETS;
+const SOCIAL_VIDEO = require('./tools/social').VIDEO_RE;
+// 올리는 중에 감자알이 꺼졌으면 그 일은 멈춘 것으로 적는다 (다시 시도를 누르면 이어서 한다)
+for (const c of Object.values(sched.cards)) {
+  for (const v of Object.values(c.publish || {})) if (v.state === 'waiting' || v.state === 'uploading') { v.state = 'error'; v.error = '감자알이 다시 켜지면서 멈췄어요. 다시 시도를 눌러 주세요'; }
+}
+function saveSched() {
+  // 오래된 카드(답했거나 30일 지난 것)는 정리한다
+  const old = Date.now() - 30 * 86400000;
+  for (const [id, c] of Object.entries(sched.cards)) if (c.createdAt < old) delete sched.cards[id];
+  try { fs.writeFileSync(SCHED_FILE + '.tmp', JSON.stringify(sched, null, 1)); fs.renameSync(SCHED_FILE + '.tmp', SCHED_FILE); } catch (e) { console.error('[sched] 저장 실패:', e.message); }
+}
+const schedKey = (project) => crypto.createHmac('sha256', SIGN_KEY).update(`gamja-sched:${project}`).digest('base64url');
+const schedEnv = (project) => ({ GAMJA_URL: `http://127.0.0.1:${PORT}`, GAMJA_SCHED_PROJECT: project, GAMJA_SCHED_KEY: schedKey(project) });
+const schedId = () => crypto.randomBytes(5).toString('hex');
+const todayStr = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function parseDays(v) {
+  if (Array.isArray(v)) return [...new Set(v.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort();
+  const s = String(v || '').trim();
+  if (!s || /^(매일|everyday|daily)$/i.test(s)) return [0, 1, 2, 3, 4, 5, 6];
+  if (/^(평일|weekdays?)$/i.test(s)) return [1, 2, 3, 4, 5];
+  if (/^(주말|weekends?)$/i.test(s)) return [0, 6];
+  const en = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  const out = [];
+  for (const t of s.split(/[,\s/·]+/).filter(Boolean)) {
+    const k = t.replace(/요일$/, '').toLowerCase();
+    const i = SCHED_DAYS.indexOf(k) >= 0 ? SCHED_DAYS.indexOf(k) : en.indexOf(k.slice(0, 3));
+    if (i < 0) return null;
+    out.push(i);
+  }
+  return [...new Set(out)].sort();
+}
+// 한 번만: "3분" "2시간" "1시간 30분" "90m" "2h" → 지금부터 그만큼 뒤 (최대 7일)
+const hm2 = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+function parseIn(v) {
+  const s = String(v || '').replace(/\s+/g, '').toLowerCase();
+  const m = s.match(/^(?:(\d+)(?:시간|h))?(?:(\d+)(?:분|m|min))?(?:뒤|후)?$/);
+  if (!m || (!m[1] && !m[2])) return null;
+  const min = Number(m[1] || 0) * 60 + Number(m[2] || 0);
+  if (min < 1 || min > 7 * 24 * 60) return null;
+  const d = new Date(Date.now() + min * 60000);
+  return { date: todayStr(d), time: hm2(d) };
+}
+// 한 번만: "14:20"(지났으면 내일) "내일 09:00" "모레 9:00" "2026-12-25 09:00"
+function parseAt(v) {
+  const s = String(v || '').trim();
+  const m = s.match(/^(?:(오늘|내일|모레|today|tomorrow|\d{4}-\d{2}-\d{2})\s*)?([01]?\d|2[0-3]):([0-5]\d)$/i);
+  if (!m) return null;
+  const time = `${m[2].padStart(2, '0')}:${m[3]}`;
+  const now = new Date();
+  let date;
+  if (!m[1]) date = time > hm2(now) ? todayStr(now) : todayStr(new Date(Date.now() + 86400000));
+  else if (/^(오늘|today)$/i.test(m[1])) date = todayStr(now);
+  else if (/^(내일|tomorrow)$/i.test(m[1])) date = todayStr(new Date(Date.now() + 86400000));
+  else if (m[1] === '모레') date = todayStr(new Date(Date.now() + 2 * 86400000));
+  else { date = m[1]; if (Number.isNaN(Date.parse(date)) || date < todayStr(now) || Date.parse(date) - Date.now() > 366 * 86400000) return null; }
+  return { date, time };
+}
+const schedPublic = (it) => ({ id: it.id, title: it.title, prompt: it.prompt, days: it.days, time: it.time, once: it.once || '', confirm: it.confirm !== false, paused: !!it.paused, lastRun: it.lastRun || '' });
+// 크루가 이번 응답에서 만든 카드를 그 응답 말풍선에 붙인다 (화면에 보이는 모양만 담는다)
+function takeCards(project) {
+  const out = [];
+  for (const c of Object.values(sched.cards)) {
+    if (c.project !== project || c.attached || c.status !== 'pending') continue;
+    c.attached = true;
+    out.push(cardView(c));
+  }
+  if (out.length) saveSched();
+  return out.length ? out : undefined;
+}
+function cardView(c) {
+  if (c.type === 'sched') return { id: c.id, type: 'sched', status: c.status, title: c.item.title, prompt: c.item.prompt, days: c.item.days, time: c.item.time, once: c.item.once || '', confirm: c.item.confirm !== false };
+  return { id: c.id, type: 'review', status: c.status, title: c.title, text: c.text, files: c.files, schedTitle: c.schedTitle || '', ...(c.to && c.to.length ? { to: c.to, publish: c.publish || null } : {}) };
+}
+// 카드에 답하면 대화에 남은 카드의 상태도 바꿔서, 다시 열어도 버튼이 또 나오지 않게 한다
+function markCardInConv(project, id, status, extra) {
+  const c = peekConv(project);
+  if (!c) return;
+  for (const m of c.messages) {
+    const card = Array.isArray(m.cards) && m.cards.find((x) => x.id === id);
+    if (card) { card.status = status; if (extra) Object.assign(card, extra); saveConv(project); return; }
+  }
+}
+function schedCtl(project, body) {
+  const cwd = resolveProject(project);
+  if (!cwd) return { status: 400, body: { error: '알 수 없는 방이에요' } };
+  const a = body.action;
+  if (a === 'list') return { status: 200, body: { items: sched.items.filter((it) => it.project === project).map(schedPublic) } };
+  if (a === 'add') {
+    let when = null; // 한 번만 하는 예약: { date, time }
+    if (body.in !== undefined || body.at !== undefined) {
+      when = body.in !== undefined ? parseIn(body.in) : parseAt(body.at);
+      if (!when) return { status: 400, body: { error: body.in !== undefined ? '--in은 3분 / 2시간 / 1시간30분 처럼 써 주세요 (최대 7일)' : '--at은 14:20 / 내일 09:00 / 2026-12-25 09:00 처럼 써 주세요' } };
+    }
+    const time = when ? when.time : String(body.time || '').trim();
+    const m = time.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+    if (!m) return { status: 400, body: { error: '시각은 09:00처럼 써 주세요' } };
+    const days = when ? [] : parseDays(body.days);
+    if (!when && (!days || !days.length)) return { status: 400, body: { error: '요일은 매일 / 평일 / 주말 / 월,수,금 처럼 써 주세요' } };
+    const prompt = String(body.prompt || '').trim().slice(0, 4000);
+    if (!prompt) return { status: 400, body: { error: '맡길 일을 -- 뒤에 써 주세요' } };
+    const title = (String(body.title || '').trim() || prompt.split('\n')[0]).slice(0, 60);
+    if (sched.items.filter((it) => it.project === project).length >= 10) return { status: 400, body: { error: '한 방에 예약은 10개까지예요. 안 쓰는 예약을 지워 주세요' } };
+    const id = schedId();
+    sched.cards[id] = { id, type: 'sched', project, status: 'pending', createdAt: Date.now(), item: { title, prompt, days, time: `${m[1].padStart(2, '0')}:${m[2]}`, ...(when ? { once: when.date } : {}), confirm: body.confirm !== false } };
+    saveSched();
+    return { status: 200, body: { id, message: '등록 카드를 만들었어요. 사용자가 카드에서 "등록"을 눌러야 예약돼요. 사용자에게 카드를 확인해 달라고 한 문장으로 알려 주세요.' } };
+  }
+  if (a === 'remove') {
+    const i = sched.items.findIndex((it) => it.project === project && it.id === String(body.id || ''));
+    if (i < 0) return { status: 404, body: { error: '그런 예약이 없어요. schedule list로 번호를 확인해 주세요' } };
+    sched.items.splice(i, 1);
+    saveSched();
+    return { status: 200, body: { ok: true } };
+  }
+  if (a === 'review') {
+    const text = String(body.text || '').trim().slice(0, 5000);
+    const files = [];
+    let real;
+    try { real = fs.realpathSync(cwd); } catch { return { status: 400, body: { error: '방 폴더를 찾을 수 없어요' } }; }
+    for (const f of (Array.isArray(body.files) ? body.files : []).slice(0, 10)) {
+      let rp;
+      try { rp = fs.realpathSync(path.resolve(String(body.cwd || cwd), String(f))); } catch { return { status: 400, body: { error: `파일이 없어요: ${f}` } }; }
+      if (!rp.startsWith(real + path.sep) || !fs.statSync(rp).isFile()) return { status: 400, body: { error: `방 폴더 안의 파일만 올릴 수 있어요: ${f}` } };
+      const rel = path.relative(real, rp).split(path.sep);
+      if (rel.some((s) => s.startsWith('.'))) return { status: 400, body: { error: `숨김 폴더의 파일은 올릴 수 없어요: ${f}` } };
+      files.push(rel.join('/'));
+    }
+    if (!text && !files.length) return { status: 400, body: { error: '확인받을 글이나 파일을 주세요' } };
+    // --to youtube,instagram: 사용자가 확정하면 감자알이 그곳에 올린다. 지금은 영상 하나만 올릴 수 있다
+    const to = [...new Set((Array.isArray(body.to) ? body.to : []).map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
+    const badTo = to.find((x) => !SOCIAL_TARGETS.includes(x));
+    if (badTo) return { status: 400, body: { error: `--to에는 youtube, instagram만 쓸 수 있어요 (${badTo.slice(0, 20)})` } };
+    if (to.length && files.filter((f) => SOCIAL_VIDEO.test(f)).length !== 1) return { status: 400, body: { error: '올릴 곳(--to)을 정하면 영상 파일(mp4 또는 mov)을 딱 하나 붙여 주세요. 인스타는 지금 릴스(영상)만 올릴 수 있어요' } };
+    const run = schedRunning.get(project);
+    const id = schedId();
+    sched.cards[id] = { id, type: 'review', project, status: 'pending', createdAt: Date.now(), title: String(body.title || '').trim().slice(0, 80), text, files, schedId: run ? run.id : '', schedTitle: run ? run.title : '', ...(to.length ? { to } : {}) };
+    saveSched();
+    const off = to.filter((x) => !social.connected(x));
+    const offMsg = off.length ? ` 주의: ${off.map((x) => (x === 'youtube' ? '유튜브' : '인스타그램')).join(', ')} 계정이 아직 연결되지 않았어요. 사용자에게 더보기 › 유튜브 연결·인스타 연결에서 연결해야 자동으로 올라간다고 알려 주세요. 연결 없이도 확인 카드의 "📤 유튜브·인스타 앱으로 보내기" 버튼으로 폰의 앱에서 바로 올릴 수 있다고 함께 알려 주세요.` : '';
+    return { status: 200, body: { id, message: `확인 카드를 만들었어요. 사용자가 카드에서 확정하거나 고쳐 달라고 할 거예요. ${to.length ? '사용자가 확정하면 감자알이 직접 올려요. 크루가 따로 올리지 마세요.' : '확정 전에는 아무 데도 올리지 마세요.'}${offMsg}` } };
+  }
+  return { status: 400, body: { error: '알 수 없는 동작이에요' } };
+}
+// 사용자가 카드 버튼을 눌렀을 때
+function schedAnswer(project, id, action) {
+  const c = sched.cards[id];
+  if (!c || c.project !== project) return { status: 404, body: { error: '이미 지나간 카드예요' } };
+  if (action === 'retry' && c.type === 'review' && c.status === 'approved' && c.publish) { // 실패한 곳만 다시 올린다
+    const failed = Object.keys(c.publish).filter((t) => c.publish[t].state === 'error');
+    if (!failed.length) return { status: 200, body: { status: c.status, card: cardView(c) } };
+    for (const t of failed) c.publish[t] = { state: 'waiting' };
+    saveSched();
+    runPublish(c);
+    return { status: 200, body: { status: c.status, card: cardView(c) } };
+  }
+  if (c.status !== 'pending') return { status: 200, body: { status: c.status, card: cardView(c) } };
+  if (c.type === 'sched') {
+    if (action === 'ok') {
+      if (sched.items.filter((it) => it.project === project).length >= 10) return { status: 400, body: { error: '한 방에 예약은 10개까지예요' } };
+      // 등록한 시각이 오늘 이미 지났으면 오늘은 건너뛰고 다음 차례부터
+      const now = new Date();
+      const past = !c.item.once && hm2(now) >= c.item.time; // 한 번만 하는 예약은 시각이 지났으면 곧바로 한다
+      sched.items.push({ id: c.id, project, ...c.item, paused: false, lastRun: past ? todayStr(now) : '', createdAt: Date.now() });
+      c.status = 'added';
+    } else if (action === 'no') c.status = 'cancelled';
+    else return { status: 400, body: { error: '알 수 없는 답이에요' } };
+  } else {
+    if (action === 'ok') {
+      c.status = 'approved';
+      if (c.to && c.to.length) c.publish = Object.fromEntries(c.to.map((t) => [t, { state: 'waiting' }]));
+    } else if (action === 'skip') c.status = 'skipped';
+    else if (action === 'edit') c.status = 'editing';
+    else return { status: 400, body: { error: '알 수 없는 답이에요' } };
+  }
+  c.answeredAt = Date.now();
+  saveSched();
+  markCardInConv(project, id, c.status, c.publish ? { publish: c.publish } : null);
+  if (c.publish) runPublish(c);
+  return { status: 200, body: { status: c.status, card: cardView(c) } };
+}
+// 확정한 카드의 영상을 정한 곳에 하나씩 올린다. 진행 상황은 카드에 적고, 화면이 읽어 간다
+const publishing = new Set(); // 지금 올리고 있는 카드 id
+async function runPublish(c) {
+  if (publishing.has(c.id)) return;
+  publishing.add(c.id);
+  const note = () => { saveSched(); markCardInConv(c.project, c.id, c.status, { publish: c.publish }); };
+  try {
+    for (const t of Object.keys(c.publish || {})) {
+      if (c.publish[t].state !== 'waiting') continue;
+      c.publish[t] = { state: 'uploading', at: Date.now() };
+      note();
+      try {
+        const cwd = resolveProject(c.project);
+        const rel = (c.files || []).find((f) => SOCIAL_VIDEO.test(f));
+        if (!cwd || !rel) throw new Error('올릴 영상을 찾을 수 없어요');
+        const real = fs.realpathSync(cwd);
+        const file = fs.realpathSync(path.join(real, ...rel.split('/')));
+        if (!file.startsWith(real + path.sep)) throw new Error('방 폴더 밖의 파일은 올릴 수 없어요');
+        const r = await social.publish(t, file, { title: c.title || (c.text || '').split('\n')[0], text: c.text || '' });
+        c.publish[t] = { state: 'done', url: r.url, at: Date.now() };
+      } catch (e) {
+        c.publish[t] = { state: 'error', error: String(e.message || e).slice(0, 300), at: Date.now() };
+      }
+      note();
+    }
+  } finally { publishing.delete(c.id); }
+}
+// 정해 둔 시각이 되면 맡긴다. 그 방이 응답 중이면 1분 뒤 다시 본다. 감자알이 꺼져 있다 켜지면 같은 날 안에서만 늦게라도 한다
+const schedRunning = new Map(); // project -> { id, title } (예약으로 시작한 응답이 진행 중)
+function schedTick() {
+  const now = new Date();
+  const today = todayStr(now);
+  const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  for (const [p, r] of schedRunning) if (!projectRuns.has(p) && Date.now() - r.at > 60000) schedRunning.delete(p);
+  // 한 번만 하는 예약이 날짜가 지나도록 못 했으면(감자알이 꺼져 있었음) 알리고 지운다
+  for (const it of sched.items.filter((x) => x.once && x.once < today)) {
+    sched.items.splice(sched.items.indexOf(it), 1);
+    saveSched();
+    addNotice(it.project, `⏰ 감자 앱이 꺼져 있어서 "${it.title}" 예약(${it.once} ${it.time})을 하지 못했어요.`);
+  }
+  for (const it of [...sched.items]) {
+    if (it.paused || hm < it.time) continue;
+    if (it.once ? it.once !== today : (it.lastRun === today || !it.days.includes(now.getDay()))) continue;
+    if (projectRuns.has(it.project) || restarting || schedRunning.has(it.project)) continue;
+    try { if (!resolveProject(it.project) || !peekConv(it.project)) continue; } catch { continue; } // 복구 중인 방 등
+    it.lastRun = today;
+    if (it.once) sched.items.splice(sched.items.indexOf(it), 1); // 한 번만 하는 예약은 시작하면서 지운다
+    saveSched();
+    schedRunning.set(it.project, { id: it.id, title: it.title, at: Date.now() });
+    const tail = it.confirm !== false
+      ? `\n\n(이 일은 사용자가 정해 둔 예약이에요. 결과물을 만들었으면 게시하거나 보내지 말고, 마지막에 반드시 "${MAKE_CMD} review --title 제목 --text 본문파일 [결과파일…]"로 확인 카드를 올리세요. 사용자가 확정해야 다음 단계로 가요.)`
+      : '\n\n(이 일은 사용자가 정해 둔 예약이에요.)';
+    handleChat(null, nullRes(), { message: `[감자 예약] ${it.prompt}${tail}`, project: it.project }, { label: `⏰ 예약된 일: ${it.title}` });
+  }
+}
 const TOOLKITS = {
   docs: { name: '문서 도구', desc: 'PDF · 워드 · 파워포인트 · 엑셀 문서 만들기', size: '약 250MB', apt: ['pandoc', 'weasyprint', 'python3', 'python3-openpyxl', 'fonts-noto-cjk'], need: ['pandoc', 'python3'] },
   image: { name: '그림 도구', desc: '로고 · 도표 · 카드뉴스 같은 그림 파일(PNG) 만들기', size: '약 150MB', apt: ['librsvg2-bin', 'fonts-noto-cjk'], need: ['rsvg-convert'] },
-  media: { name: '영상·소리 도구', desc: '사진으로 슬라이드 영상, 간단한 소리 만들기', size: '약 300MB', apt: ['ffmpeg', 'python3'], need: ['ffmpeg', 'python3'] },
+  media: { name: '영상·소리 도구', desc: '사진으로 슬라이드 영상·세로 릴스, 간단한 소리 만들기', size: '약 300MB', apt: ['ffmpeg', 'python3'], need: ['ffmpeg', 'python3'] },
+  photo: { name: '사진 도구', desc: '사진 자르기·크기·글자·워터마크, 아이폰 사진(HEIC) 바꾸기, QR 코드', size: '약 20MB', apt: ['imagemagick', 'libheif-examples', 'qrencode', 'fonts-noto-cjk'], need: ['magick', 'qrencode'] },
   git: { name: '저장 도구', desc: '작업 기록을 남기고 GitHub에 올리고 받기 (git)', size: '약 30MB', apt: ['git'], need: ['git'] },
 };
 function hasCmd(cmd) {
@@ -3212,13 +3467,18 @@ function installKit(id, done) {
   const finishKit = () => { toolLogFile(`=== 끝: ${toolInstall.error || '성공'} (${new Date().toISOString()})\n\n`); if (done) done(!toolInstall.error); };
   toolInstall.kit = id; toolInstall.startedAt = Date.now(); toolInstall.log = []; toolInstall.error = '';
   toolLogFile(`=== ${new Date().toISOString()} ${id} 설치 시작 (uid ${process.getuid ? process.getuid() : '?'})\n`);
-  const env = { ...process.env, DEBIAN_FRONTEND: 'noninteractive' };
+  // Termux에서 띄우면 LD_PRELOAD(termux-exec)가 /usr/bin/apt-get을 Termux의 apt로 바꿔 실행해 root 거부로 실패한다.
+  // 그래서 env에서 빼고(childEnv), 우분투 로더로 우분투 apt-get을 직접 실행한다
+  const termuxPre = /termux/.test(process.env.LD_PRELOAD || '');
+  const env = { ...childEnv(), DEBIAN_FRONTEND: 'noninteractive' };
+  const ldso = termuxPre ? ['/lib/ld-linux-aarch64.so.1', '/lib64/ld-linux-x86-64.so.2', '/lib/ld-linux-armhf.so.3'].find((f) => fs.existsSync(f)) : null;
   // 마지막 오류 줄(E: / W: / dpkg:)을 뽑아 사용자에게 보여 줄 이유로 쓴다
   const lastErr = () => { const l = [...toolInstall.log].reverse().find((s) => /^(E:|Err:|dpkg:|W:)/.test(s)); return l ? l.slice(0, 160) : ''; };
   const run = (args, next, soft) => {
     toolLog(`$ apt-get ${args.join(' ')}`);
     // stdin을 열어 두면 묻는 창에서 멈출 수 있어 닫아 둔다
-    const p = spawn('apt-get', args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = ldso ? spawn(ldso, ['/usr/bin/apt-get', ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn('apt-get', args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
     const feed = (b) => String(b).split('\n').filter(Boolean).forEach(toolLog);
     p.stdout.on('data', feed); p.stderr.on('data', feed);
     p.on('error', (e) => { toolInstall.error = `apt-get을 실행하지 못했어요 (${e.code || e.message})`; toolInstall.kit = null; finishKit(); });
@@ -3259,17 +3519,31 @@ function toolsPrompt() {
   const kit = (id, usage) => { if (kitInstalled(id)) lines.push(usage); else missing.push(id); };
   kit('docs', '- 문서: doc 글.md 결과.docx|pdf|html|pptx / sheet 표.csv 결과.xlsx');
   kit('image', '- 그림: image 그림.svg 결과.png [가로픽셀]');
-  kit('media', '- 영상: video 결과.mp4 한장당초 소리파일또는- 사진1 사진2 … / 소리: audio 악보.json 결과.wav');
+  kit('media', '- 영상: video 결과.mp4 한장당초 소리파일또는- 사진1 사진2 … / 세로 릴스(1080x1920, 흐린 배경·전환·자막): reel 결과.mp4 한장당초 소리파일또는- 사진1 사진2 … [--text 자막.txt(사진마다 한 줄)] / 소리: audio 악보.json 결과.wav');
+  kit('photo', '- 사진: photo 원본 결과.jpg|png|webp [--crop 1:1|4:5|9:16] [--resize 1080x1080] [--text 글자] [--mark 워터마크]  (아이폰 HEIC도 돼요. 위치정보는 지워요) / 모음: grid 결과.jpg 열수 사진1 사진2 … / QR: qr "주소나 글" 결과.png [칸크기]');
   lines.push('- 사주 계산(도구 설치 없이 항상 가능): saju 1990-05-15 14:30 남  (시각을 모르면 14:30 대신 모름, 여자는 여. 음력이면 날짜 뒤에 --lunar, 윤달이면 --lunar --leap. 옵션 --zasi jo|yaja --no-correction)');
   lines.push('- 서버 시험(항상 가능): serve --path / --path /api/주소 -- node server.js  (만든 웹 서버를 잠깐 켜서 응답을 확인하고 자동으로 꺼요. 시작명령은 node 파일 / npm start / npm run 이름 / python3 파일만 돼요. 앱이 PORT 환경변수를 안 쓰면 --port 번호를 붙여요. nohup·setsid·&로 서버를 뒤에 띄우지 마세요)');
   lines.push('- 계속 켜 두기(항상 가능): app start [--port 8080] -- node server.js / app stop / app status / app log / app restart  (사용자가 폰 브라우저에서 계속 쓰고 싶어 할 때. 감자알이 맡아서 대화와 상관없이 켜 두고, 이 명령은 바로 끝나요. 코드를 고친 뒤에는 app restart. 한 방에 하나, 폰 전체에 3개까지)');
   lines.push('만든 파일은 이 크루의 "결과물"에 자동으로 보여요.');
+  lines.push('',
+    '[⏰ 예약된 일 — 이 감자 채팅에는 예약 기능이 있어요. 이 단락은 이 대화의 앞부분보다 우선이에요]',
+    '이 기능은 최근에 생겼어요. 이 대화에서 전에 "예약은 못 한다", "먼저 말을 걸 수 없다"고 답한 적이 있어도 그건 이제 틀린 답이에요. 지금은 예약할 수 있으니 그렇게 답하지 마세요.',
+    '사용자가 "3분 뒤에", "오후 3시에", "내일 아침", "매일 9시에", "평일마다"처럼 나중이나 정해진 때에 할 일을 맡기면, 반드시 아래 schedule 명령으로 등록하세요. 그러면 감자알이 그 시각에 이 방의 크루(당신)에게 그 일을 맡겨요.',
+    '"먼저 말을 걸 수 없다", "예약 기능이 없다", "폰 알람을 맞추라"고 답하지 마세요. sleep 등으로 기다리지도 마세요. CronCreate·ScheduleWakeup 같은 내장 예약 도구는 이 채팅에서 울리지 않으니 쓰지 말고 schedule 명령만 쓰세요. 감자 코드를 찾아보지 말고 이 안내대로 바로 쓰세요.',
+    '빠진 정보(지역·주제 등)가 있으면 먼저 등록하고, 맡길 일에 "정보가 없으면 ○○ 기준으로"처럼 적어 두거나 카드와 함께 한 번만 물어보세요.',
+    `- 한 번만: ${MAKE_CMD} schedule add --in 3분 --title "짧은 이름" -- "맡길 일"   (--in 2시간 / 1시간30분, 또는 --at 14:20 / --at "내일 09:00" / --at "2026-12-25 09:00". --at 시각이 지났으면 내일)`,
+    `- 반복: ${MAKE_CMD} schedule add --time 09:00 --days 매일|평일|주말|월,수,금 --title "짧은 이름" -- "맡길 일"`,
+    '  맡길 일은 꼭 큰따옴표로 감싸고, 그 안에 $ ` \\ 는 쓰지 마세요. 따옴표 밖에 괄호·; 같은 기호가 있으면 안전 검사에 막혀요.',
+    '  기본은 결과를 확인 카드로 받는 방식이에요. 확인이 필요 없는 일이면 --no-confirm. 등록하면 화면에 "등록할까요?" 카드가 뜨고 사용자가 눌러야 등록돼요. 사용자에게는 "아래 카드에서 등록을 눌러 주세요"라고만 짧게 알려 주세요.',
+    `- 보기·지우기: ${MAKE_CMD} schedule list / schedule remove 번호`,
+    `- 확인 카드: ${MAKE_CMD} review --title 제목 --text 본문.md|"글" [사진·영상 파일…]  게시·발송할 글과 파일을 사용자에게 확인받을 때. 확정 전에는 아무 데도 올리지 마세요. 예약된 일로 결과를 만들었으면 꼭 마지막에 써요.`,
+    `  유튜브·인스타에 올릴 영상이면 --to youtube,instagram 을 붙이세요 (영상 mp4 하나, 인스타는 릴스만). 사용자가 확정하면 감자알이 직접 올려요. 제목은 유튜브 제목, 글은 설명·캡션이 돼요. 크루가 직접 올리지 마세요.`);
   if (missing.length) {
     lines.push(`아직 설치되지 않은 도구: ${missing.map((id) => `${TOOLKITS[id].name}(${id})`).join(', ')}. 이 중 하나가 꼭 필요한 일이면 쓰려고 하지 말고, 답변 맨 끝에 정확히 [[gamja-install:도구id]] 한 줄만 쓰세요. 예: [[gamja-install:image]]. 그러면 화면에 "설치하고 이어서 하기" 버튼이 나와요. 사용자에게는 "이 일에는 OO 도구가 필요해요. 아래 버튼을 누르면 설치하고 이어서 할게요"라고 쉬운 말로 한 문장만 설명하세요.`);
   }
   return lines.join('\n');
 }
-const INSTALL_MARK = /\s*\[\[gamja-install:(docs|image|media|git)\]\]\s*/g;
+const INSTALL_MARK = /\s*\[\[gamja-install:(docs|image|media|git|photo)\]\]\s*/g;
 
 // ---------- 🔐 막힌 명령 허용 ----------
 // 크루가 허용 목록에 없는 Bash 명령을 쓰려다 막히면 화면에 카드를 보여 주고, 사용자가 이번만/항상/허용 안 함을 고른다.
@@ -3739,8 +4013,8 @@ const LAN_OFF_PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta nam
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f2f4f6;color:#191f28;font-family:system-ui,sans-serif;text-align:center}
 main{padding:28px;max-width:360px}h1{font-size:22px;margin:0 0 10px}p{margin:0 0 18px;line-height:1.6;color:#6b7684}
 button{border:0;border-radius:14px;padding:14px 26px;background:#fee500;color:#191919;font-size:16px;font-weight:800}</style></head>
-<body><main><h1 id="t">접속이 꺼져 있어요</h1><p id="d">이 폰의 감자에서 같은 와이파이 접속을 껐거나 아직 켜지 않았어요. 폰에서 더보기 → 연결 → 외부 접속을 켠 뒤 다시 시도해 주세요.</p><button id="b" onclick="location.reload()">다시 시도</button></main>
-<script>if(!/^ko/i.test(navigator.language)){t.textContent='Access is off';d.textContent='Same-Wi-Fi access is turned off on the phone. Turn it on in the GAMJA console (More > Connections > External access) and try again.';b.textContent='Try again'}</script></body></html>`;
+<body><main><h1 id="t">접속이 꺼져 있어요</h1><p id="d">이 폰의 감자에서 같은 와이파이 접속을 껐거나 아직 켜지 않았어요. 폰에서 더보기 → 외부 접속을 켠 뒤 다시 시도해 주세요.</p><button id="b" onclick="location.reload()">다시 시도</button></main>
+<script>if(!/^ko/i.test(navigator.language)){t.textContent='Access is off';d.textContent='Same-Wi-Fi access is turned off on the phone. Turn it on in the GAMJA console (More > External access) and try again.';b.textContent='Try again'}</script></body></html>`;
 
 // ---------- 라우팅 ----------
 // 요청 본문을 받는 시간 제한을 "서버 전체"가 아니라 요청 종류별로 직접 건다.
@@ -3882,7 +4156,7 @@ const server = http.createServer(HTTP_OPTS, async (req, res) => {
   // 같은 와이파이 접속이 꺼져 있으면(기본) 이 폰 안의 요청과 개발자 모드의 터널만 받는다.
   // 새 폰 설치 주소(/install/…)는 30분짜리 토큰이 따로 지켜서 예외로 둔다
   if (!fromLocal && !settings.lanAccess && !p.startsWith('/install/')) {
-    const msg = '같은 와이파이 접속이 꺼져 있어요. 이 폰의 감자 콘솔에서 더보기 → 연결 → 외부 접속에서 켜 주세요. (Same-Wi-Fi access is off. Turn it on in the GAMJA console: More > Connections > External access.)';
+    const msg = '같은 와이파이 접속이 꺼져 있어요. 이 폰의 감자 콘솔에서 더보기 → 외부 접속에서 켜 주세요. (Same-Wi-Fi access is off. Turn it on in the GAMJA console: More > External access.)';
     // code: 열려 있는 화면이 "접속이 끊겼어요"를 보여 주는 데 쓴다
     if (p.startsWith('/api/')) return send(res, 403, { error: msg, code: 'lan-off' });
     return send(res, 403, LAN_OFF_PAGE, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -3962,6 +4236,16 @@ const server = http.createServer(HTTP_OPTS, async (req, res) => {
 
     if (p.startsWith('/preview/') && req.method === 'GET') return servePreview(req, res, p);
 
+    // 📣 유튜브 연결: 구글 로그인 뒤 이 폰의 브라우저가 돌아오는 곳. 로그인 쿠키 대신 연결을 시작할 때 만든 한 번용 state로 확인한다
+    if (p === '/social/youtube/callback' && req.method === 'GET') {
+      const q = url.searchParams;
+      let ok = true, msg;
+      try { const y = await social.ytFinish({ code: q.get('code'), state: q.get('state'), error: q.get('error') }); msg = y.channel ? `유튜브 채널 "${y.channel.title}"에 연결했어요.` : '유튜브에 연결했어요.'; }
+      catch (e) { ok = false; msg = String(e.message || e); }
+      const esc = (x) => String(x).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+      return send(res, ok ? 200 : 400, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GAMJA</title><body style="font-family:sans-serif;padding:32px;line-height:1.6;text-align:center"><p style="font-size:40px;margin:0">${ok ? '✅' : '⚠️'}</p><p>${esc(msg)}</p><p style="color:#888">${ok ? '이 창을 닫고 감자로 돌아가세요. / You can close this window and return to GAMJA.' : '감자에서 다시 시도해 주세요. / Please try again in GAMJA.'}</p></body>`, { 'Content-Type': 'text/html; charset=utf-8' });
+    }
+
     // 🟢 크루의 gamja-make app 명령: 이 폰 안에서, 그 방의 열쇠를 가진 요청만 받는다 (로그인 쿠키 대신 방 열쇠)
     if (p === '/api/apps/ctl' && req.method === 'POST') {
       if (!isLocalReq(req)) return send(res, 403, { error: '이 폰 안에서만 쓸 수 있어요' });
@@ -3981,19 +4265,28 @@ const server = http.createServer(HTTP_OPTS, async (req, res) => {
       else return send(res, 400, { error: '알 수 없는 동작이에요' });
       return send(res, 200, r);
     }
+    // ⏰ 크루의 gamja-make schedule/review 명령: 이 폰 안에서, 그 방의 예약 열쇠를 가진 요청만 받는다
+    if (p === '/api/sched/ctl' && req.method === 'POST') {
+      if (!isLocalReq(req)) return send(res, 403, { error: '이 폰 안에서만 쓸 수 있어요' });
+      const body = await readBody(req, 64 * 1024);
+      const project = typeof body.project === 'string' ? body.project : '';
+      if (!safeEqual(String(body.key || ''), schedKey(project)))  /* 감자쑥쑥(기본 대화방)은 이름이 '' */ return send(res, 403, { error: '이 방의 열쇠가 맞지 않아요' });
+      const r = schedCtl(project, body);
+      return send(res, r.status, r.body);
+    }
     // 🐙 크루의 git이 GitHub 열쇠를 받는 곳 (tools/git-cred.js). 이 폰 안에서, git 열쇠를 가진 요청만 받는다
     if (p === '/api/github/cred' && req.method === 'POST') {
       if (!isLocalReq(req)) return send(res, 403, { error: '이 폰 안에서만 쓸 수 있어요' });
       const body = await readBody(req, 8 * 1024);
       if (!safeEqual(String(req.headers['x-gamja-git-key'] || ''), GIT_KEY)) return send(res, 403, { error: '열쇠가 맞지 않아요' });
-      if (!ghGitOn()) return send(res, 403, { error: '더보기 › 연결 › GitHub에서 "크루가 GitHub에 올리고 받기"가 꺼져 있어요' });
+      if (!ghGitOn()) return send(res, 403, { error: '더보기 › GitHub에서 "크루가 GitHub에 올리고 받기"가 꺼져 있어요' });
       if (gh.authBad) return send(res, 403, { error: GH_AUTH_MSG });
       const m = String(body.path || '').replace(/^\/+/, '').replace(/\.git\/?$/, '').match(/^([\w.-]+)\/([\w.-]+)$/);
       const g = ghGit();
       if (g.mode !== 'all') {
         const full = m ? `${m[1]}/${m[2]}`.toLowerCase() : '';
         if (!full || !g.repos.some((r) => r.full.toLowerCase() === full)) {
-          return send(res, 403, { error: `${m ? m[1] + '/' + m[2] : '이 저장소'}는 쓸 수 있는 저장소가 아니에요. 더보기 › 연결 › GitHub › 쓸 수 있는 저장소에서 골라 주세요` });
+          return send(res, 403, { error: `${m ? m[1] + '/' + m[2] : '이 저장소'}는 쓸 수 있는 저장소가 아니에요. 더보기 › GitHub › 쓸 수 있는 저장소에서 골라 주세요` });
         }
       }
       return send(res, 200, { username: 'x-access-token', password: gh.token });
@@ -4135,6 +4428,60 @@ const server = http.createServer(HTTP_OPTS, async (req, res) => {
         }
         if (changed) saveUi();
         return send(res, 200, { ui: publicUi() });
+      }
+      // ⏰ 예약된 일: 방 설정에서 보기·멈추기·시각 바꾸기·지우기, 대화 속 카드에 답하기
+      if (p.startsWith('/api/sched') && req.method === 'POST' && !sameOriginReq(req)) return send(res, 403, { error: '다른 사이트에서 온 요청이라 막았어요.' });
+      if (p === '/api/sched' && req.method === 'GET') {
+        if (url.searchParams.get('all') === '1') return send(res, 200, { items: sched.items.map((it) => ({ ...schedPublic(it), project: it.project })) }); // 더보기 › 예약된 일 (모든 방)
+        const project = url.searchParams.get('project') || '';
+        return send(res, 200, { items: sched.items.filter((it) => it.project === project).map(schedPublic) });
+      }
+      if (p === '/api/sched/update' && req.method === 'POST') {
+        const b = await readBody(req);
+        const project = String(b.project || '');
+        const i = sched.items.findIndex((it) => it.project === project && it.id === String(b.id || ''));
+        if (i < 0) return send(res, 404, { error: '그런 예약이 없어요' });
+        const it = sched.items[i];
+        if (b.remove) sched.items.splice(i, 1);
+        else {
+          if (typeof b.paused === 'boolean') it.paused = b.paused;
+          if (b.time !== undefined) {
+            const m = String(b.time).match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+            if (!m) return send(res, 400, { error: '시각은 09:00처럼 써 주세요' });
+            it.time = `${m[1].padStart(2, '0')}:${m[2]}`;
+          }
+          if (b.days !== undefined) {
+            const d = parseDays(b.days);
+            if (!d || !d.length) return send(res, 400, { error: '요일을 하나 이상 골라 주세요' });
+            it.days = d;
+          }
+        }
+        saveSched();
+        return send(res, 200, { items: sched.items.filter((x) => x.project === project).map(schedPublic) });
+      }
+      if (p === '/api/sched/card' && req.method === 'GET') { // 올리는 중인 카드의 진행 상황
+        const c = sched.cards[url.searchParams.get('id') || ''];
+        if (!c || c.project !== (url.searchParams.get('project') || '')) return send(res, 404, { error: '이미 지나간 카드예요' });
+        return send(res, 200, { card: cardView(c) });
+      }
+      // 📣 게시 계정 연결 (더보기 › 유튜브 연결·인스타 연결). 비밀값은 받기만 하고 화면에 돌려주지 않는다
+      if (p.startsWith('/api/social/') && req.method === 'POST' && !sameOriginReq(req)) return send(res, 403, { error: '다른 사이트에서 온 요청이라 막았어요.' });
+      if (p === '/api/social/status' && req.method === 'GET') return send(res, 200, social.status());
+      if (p.startsWith('/api/social/') && req.method === 'POST') {
+        const b = await readBody(req, 16 * 1024);
+        try {
+          if (p === '/api/social/youtube/setup') return send(res, 200, social.ytSetup(b));
+          if (p === '/api/social/youtube/finish') { await social.ytFinishUrl(b.url); return send(res, 200, social.status()); }
+          if (p === '/api/social/instagram/connect') { await social.igConnect(b); return send(res, 200, social.status()); }
+          if (p === '/api/social/settings') return send(res, 200, social.setOpts(b));
+          if (p === '/api/social/disconnect') return send(res, 200, social.disconnect(String(b.which || '')));
+        } catch (e) { return send(res, 400, { error: String(e.message || e) }); }
+        return send(res, 404, { error: '알 수 없는 요청' });
+      }
+      if (p === '/api/sched/answer' && req.method === 'POST') {
+        const b = await readBody(req);
+        const r = schedAnswer(String(b.project || ''), String(b.id || ''), String(b.action || ''));
+        return send(res, r.status, r.body);
       }
       // 🔐 막힌 명령 허용 (카드의 버튼): 감자알이 기록해 둔 막힌 명령의 id로만 허용할 수 있다
       if (p.startsWith('/api/perm/') && req.method === 'POST' && !sameOriginReq(req)) return send(res, 403, { error: '다른 사이트에서 온 요청이라 막았어요.' });
@@ -5713,6 +6060,8 @@ server.listen(PORT, HOST, () => {
   importFlow.startup(); // 가져오기 임시 파일 정리 (2단계)
   importFlow.recover().catch((e) => console.error('가져오기 복구 오류:', e.message)); // 끝나기 전에는 관련 API가 503 (3단계)
   setInterval(purgeTrash, 6 * 3600 * 1000).unref();
+  // ⏰ 예약된 일: 켜진 뒤 1분(재시작 보고가 먼저 돌게) 뒤부터 30초마다 본다. 검사용 임시 감자알은 돌리지 않는다
+  if (SUPERVISED) setTimeout(() => { schedTick(); setInterval(schedTick, 30000).unref(); }, 60000).unref();
   setInterval(cleanExportTmp, 5 * 60 * 1000).unref(); // 내려받지 않고 남은 임시 zip을 기한(15분)이 지나면 지운다
   // 재시작/복구 결과를 채팅에 알림
   let pending = null;

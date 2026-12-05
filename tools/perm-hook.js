@@ -37,7 +37,7 @@ process.stdin.on('end', () => {
       out('allow', '');
     } else if (r.tier === 'danger') {
       record(input, input.tool_input.command, r.why);
-      out('deny', `이 명령은 안전을 위해 쓸 수 없어요 (${r.why}). 같은 명령을 다시 시도하거나 우회하지 말고, 다른 방법으로 하거나 사용자에게 이유를 쉬운 말로 알려 주세요.`);
+      out('deny', r.fix || `이 명령은 안전을 위해 쓸 수 없어요 (${r.why}). 같은 명령을 다시 시도하거나 우회하지 말고, 다른 방법으로 하거나 사용자에게 이유를 쉬운 말로 알려 주세요.`);
     }
   } catch { /* 결정하지 않음 */ }
 });
@@ -69,7 +69,7 @@ function codex(input) {
   if (r.tier === 'safe') return;
   if (r.tier === 'danger') {
     record(input, cmd, r.why);
-    out('deny', `이 명령은 안전을 위해 쓸 수 없어요 (${r.why}). 같은 명령을 다시 시도하거나 우회하지 말고, 다른 방법으로 하거나 사용자에게 이유를 쉬운 말로 알려 주세요.`);
+    out('deny', r.fix || `이 명령은 안전을 위해 쓸 수 없어요 (${r.why}). 같은 명령을 다시 시도하거나 우회하지 말고, 다른 방법으로 하거나 사용자에게 이유를 쉬운 말로 알려 주세요.`);
     return;
   }
   // 사용자가 허용 카드로 허용한 명령이면 그대로 실행

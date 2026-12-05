@@ -457,6 +457,8 @@
     }
   };
   els.logout.onclick = async () => {
+    const T = window.GAMJA_I18N.t;
+    if (!(await gSheet({ title: T('more.logoutRow'), message: T('more.logoutConfirm'), ok: T('more.logoutOk'), danger: true }))) return;
     await api('/api/logout', {}).catch(() => {});
     els.menu.classList.add('hidden');
     showLogin(); // (열려 있던 탭 화면도 함께 닫힌다)
@@ -1237,20 +1239,26 @@
     'addEventListener("touchend",function(e){if(e.touches.length<2)m=null;},{passive:true});})();';
   // 파일 하나 열기: 종류마다 보는 방법이 다르다
   let viewDl = null; // 지금 보고 있는 결과물의 내려받기 정보 { url, name }
+  // 결과물 보기 창에 넣을 작은 페이지 (사진·음악·영상)
+  const viewerPage = (inner, zoom) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>` +
+    'html,body{margin:0;height:100%;background:#111;color:#eee;font:15px sans-serif}' +
+    'body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:12px;box-sizing:border-box}' +
+    'img,video{max-width:100%;max-height:100%;border-radius:8px}audio{width:100%;max-width:480px}.n{opacity:.7;word-break:break-all;text-align:center}' +
+    (zoom ? 'html,body{overflow:hidden;touch-action:none}img{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}' : '') +
+    '</style>' + inner + (zoom ? `<script>${IMG_ZOOM_JS}</script>` : '');
+  // 확인 카드의 영상을 보기 창에서 크게 (거기서는 전체 화면 버튼도 된다)
+  function openVideoBig(src, title) {
+    viewDl = { url: src, name: title };
+    openViewer({ doc: viewerPage(`<video controls playsinline autoplay src="${escapeHtml(new URL(src, location.origin).href)}"></video>`) }, title);
+  }
   function openResult(f) {
     const url = madeUrl(f);
     viewDl = { url, name: f.path.split('/').pop() };
     const abs = location.origin + url;
     const ext = fileExt(f.path);
-    const page = (inner, zoom) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>` +
-      'html,body{margin:0;height:100%;background:#111;color:#eee;font:15px sans-serif}' +
-      'body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:12px;box-sizing:border-box}' +
-      'img,video{max-width:100%;max-height:100%;border-radius:8px}audio{width:100%;max-width:480px}.n{opacity:.7;word-break:break-all;text-align:center}' +
-      (zoom ? 'html,body{overflow:hidden;touch-action:none}img{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}' : '') +
-      '</style>' + inner + (zoom ? `<script>${IMG_ZOOM_JS}</script>` : '');
-    if (f.kind === 'image') return openViewer({ doc: page(`<img src="${escapeHtml(abs)}" alt="">`, true) }, f.path);
-    if (f.kind === 'audio') return openViewer({ doc: page(`<div style="font-size:64px">🎵</div><div class="n">${escapeHtml(f.path)}</div><audio controls src="${escapeHtml(abs)}"></audio>`) }, f.path);
-    if (f.kind === 'video') return openViewer({ doc: page(`<video controls playsinline src="${escapeHtml(abs)}"></video>`) }, f.path);
+    if (f.kind === 'image') return openViewer({ doc: viewerPage(`<img src="${escapeHtml(abs)}" alt="">`, true) }, f.path);
+    if (f.kind === 'audio') return openViewer({ doc: viewerPage(`<div style="font-size:64px">🎵</div><div class="n">${escapeHtml(f.path)}</div><audio controls src="${escapeHtml(abs)}"></audio>`) }, f.path);
+    if (f.kind === 'video') return openViewer({ doc: viewerPage(`<video controls playsinline src="${escapeHtml(abs)}"></video>`) }, f.path);
     // PDF·워드·엑셀·파워포인트: 감자 안의 화면(격리된 창)에서는 못 보여 줘서, 폰의 브라우저·다른 앱으로 열거나 내려받는다
     const app = window.GamjaApp;
     if (OFFICE_EXT.includes(ext) || ext === '.pdf') {
@@ -2352,14 +2360,10 @@
     try { d = await api('/api/settings' + q()); } catch (err) { moreLoading = false; updateGnb(); return alert(err.message); }
     showSettingsPage(null); // 항상 설정 목록부터
     $('acctGamja').textContent = d.info.local ? '✅ 로그인됨 · 이 폰' : '✅ 로그인됨 · 다른 기기';
-    // 감자 앱 안에서 열었을 때만 "감자 앱" 칸을 보여 준다
-    $('appGroup').classList.toggle('hidden', !window.GamjaApp);
     loadAccounts();
     $('infoAppRow').classList.toggle('hidden', !window.GamjaApp);
     // 감자알 로그는 일반 사용자에게 필요 없어서 숨겨 둔다. 나중에 프로(개발자) 모드를 켰을 때만 보여 준다 (앱에서만)
     proUi = !!d.info.pro; // 개발자 모드 (Termux 설치 명령 등을 보여 줄지)
-    $('installRowTitle').textContent = window.GAMJA_I18N.t('install.row');
-    $('installRowSub').textContent = window.GAMJA_I18N.t('install.rowSub');
     $('extRowTitle').textContent = window.GAMJA_I18N.t('ext.rowTitle');
     $('extRowSub').textContent = window.GAMJA_I18N.t('ext.rowSub');
     if (window.GamjaApp) $('infoApp').textContent = window.GamjaApp.appVersion();
@@ -2463,7 +2467,9 @@
       (gone || !GROUP_CHAT_ENABLED ? '' : canInvite && count < MAX_ROOM_MEMBERS
         ? `<button id="roomInvite" class="fr-join" type="button">${escapeHtml(T('room.invite'))}<span>›</span></button>`
         : `<button class="fr-join" type="button" disabled>${escapeHtml(T('room.invite'))}<span>${escapeHtml(T(canInvite ? 'room.inviteFull' : 'room.inviteFirst', { max: MAX_ROOM_MEMBERS }))}</span></button>`) +
-      `<p class="settings-note">${escapeHtml(T(gone ? 'room.memberNoteGone' : group ? 'group.roomNote' : 'room.memberNote'))}</p>`;
+      `<p class="settings-note">${escapeHtml(T(gone ? 'room.memberNoteGone' : group ? 'group.roomNote' : 'room.memberNote'))}</p>` +
+      (gone ? '' : `<h3>${escapeHtml(T('sched.roomTitle'))}</h3><div id="roomSched" class="fr-list"></div><p class="settings-note">${escapeHtml(T('sched.roomNote'))}</p>`);
+    if (!gone) loadRoomSched();
     $('roomDeleteNote').textContent = T(gone ? 'room.deleteNoteGone' : 'room.deleteNote');
     $('roomDelete').textContent = T('room.delete');
     // 감자 톡톡(기본 대화방)은 지울 수 없다: 처음 접속한 이용자에게 늘 있어야 하는 방이라 삭제 버튼과 설명을 숨긴다 (대화만 지우려면 "대화 모두 지우기")
@@ -2478,6 +2484,42 @@
     roomEl.classList.remove('hidden');
   }
   $('settingsBtn').onclick = openRoomSettings;
+  // ⏰ 채팅방 설정의 "예약된 일": 보기 · 시각 바꾸기 · 멈추기/다시 · 지우기 (등록은 채팅에서 크루에게 말하면 카드로)
+  function schedRowHtml(it, room) { // 예약 한 줄 (방 설정과 더보기 › 예약된 일이 같이 쓴다)
+    const T = window.GAMJA_I18N.t;
+    return `<div class="fr-row sched-row${it.paused ? ' paused' : ''}" data-sid="${escapeHtml(it.id)}"${room ? ` data-room="${escapeHtml(room)}"` : ''}><span class="fr-mid"><b>${escapeHtml(it.title)}</b>` +
+      `<small>${escapeHtml(it.once ? schedWhenText(it) : schedDaysText(it.days))} · ${escapeHtml(T(it.confirm ? 'sched.withConfirmShort' : 'sched.noConfirmShort'))}${it.paused ? ' · ' + escapeHtml(T('sched.pausedTag')) : ''}</small></span>` +
+      `<input class="sched-time" type="time" value="${escapeHtml(it.time)}" aria-label="${escapeHtml(T('sched.time'))}">` +
+      `<button class="sched-mini" type="button" data-sact="pause">${escapeHtml(T(it.paused ? 'sched.resume' : 'sched.pause'))}</button>` +
+      `<button class="sched-mini del" type="button" data-sact="del" aria-label="${escapeHtml(T('sched.del'))}">🗑</button></div>`;
+  }
+  function paintRoomSched(items) {
+    const T = window.GAMJA_I18N.t;
+    const box = $('roomSched');
+    if (!box) return;
+    box.innerHTML = items.length ? items.map((it) => schedRowHtml(it)).join('')
+      : `<div class="fr-row sched-empty"><span class="fr-mid"><small>${escapeHtml(T('sched.empty'))}</small></span></div>`;
+  }
+  async function loadRoomSched() {
+    const room = project;
+    try { const d = await api(`/api/sched?project=${encodeURIComponent(room)}`); if (room === project) paintRoomSched(d.items || []); } catch { /* 못 읽으면 비워 둔다 */ }
+  }
+  async function updateRoomSched(id, change) {
+    try { const d = await api('/api/sched/update', { project, id, ...change }); paintRoomSched(d.items || []); }
+    catch (err) { alert(err.message); loadRoomSched(); }
+  }
+  $('roomForm').addEventListener('click', async (e) => {
+    const b = e.target.closest('.sched-mini');
+    if (!b) return;
+    const row = b.closest('.sched-row');
+    if (b.dataset.sact === 'pause') return updateRoomSched(row.dataset.sid, { paused: !row.classList.contains('paused') });
+    const ok = await gSheet({ title: window.GAMJA_I18N.t('sched.delAsk'), message: row.querySelector('b').textContent, ok: window.GAMJA_I18N.t('sched.del'), danger: true });
+    if (ok) updateRoomSched(row.dataset.sid, { remove: true });
+  });
+  $('roomForm').addEventListener('change', (e) => {
+    const t = e.target.closest('.sched-time');
+    if (t && t.value) updateRoomSched(t.closest('.sched-row').dataset.sid, { time: t.value });
+  });
   // 채팅 탭의 ＋: "채팅방 만들기" 화면 (채팅방 이름 + 참여자 고르기). 같은 크루와도 일마다 대화를 따로 나눌 수 있다
   // 참여자를 둘 이상 고르면 그룹 채팅: 크루들이 차례로 자기 분야 의견을 낸다 (서버의 handleGroupChat)
   const MAX_ROOM_MEMBERS = 4; // 서버의 한도와 같게 둔다
@@ -2936,11 +2978,13 @@
     const when = isNaN(d) ? '' : (withDate ? `${d.getMonth() + 1}/${d.getDate()} ` : '') + `${p2(d.getHours())}:${p2(d.getMinutes())}`;
     return `${label} ${u.pct}%${when ? ' ' + when : ''}`;
   }
+  // 계정 목록은 이메일 a-z 순 (대소문자 무시)
+  const byEmail = (x, y) => String(x.email || '').toLowerCase().localeCompare(String(y.email || '').toLowerCase());
   function renderAccounts(list) {
     acctCache = list || acctCache;
     const box = $('acctList');
     box.textContent = '';
-    for (const a of acctCache) {
+    for (const a of [...acctCache].sort(byEmail)) {
       const row = document.createElement('div');
       row.className = 'set-row' + (a.active ? ' on' : '');
       const info = document.createElement('span');
@@ -2999,7 +3043,7 @@
   function renderCodexAccounts() {
     const t = window.GAMJA_I18N.t, list = $('cxAcctList');
     list.textContent = '';
-    for (const a of (cxSt && cxSt.accounts) || []) {
+    for (const a of [...((cxSt && cxSt.accounts) || [])].sort(byEmail)) {
       const row = document.createElement('div');
       row.className = 'set-row' + (a.active ? ' on' : '');
       const info = document.createElement('span'), name = document.createElement('b'), sub = document.createElement('small');
@@ -3236,8 +3280,7 @@
     renderAccounts();
   };
   // 감자 앱 기능 (앱 안에서만): 앱이 안드로이드 화면을 띄워 준다
-  for (const [id, fn] of [['appUpdate', 'checkUpdate'],
-    ['appBattery', 'batterySettings'], ['appLicense', 'showLicenses']]) {
+  for (const [id, fn] of [['appUpdate', 'checkUpdate']]) { // 배터리 설정·라이선스는 감자 앱 화면에 있다
     $(id).onclick = () => {
       try { window.GamjaApp[fn](); } catch { toast('감자 앱에서만 쓸 수 있어요'); }
       if (id === 'appUpdate') { // 업데이트 확인 버튼은 연달아 눌리지 않게 1초 동안 쉰다
@@ -3265,7 +3308,7 @@
     if (gsOpen) { gsOpen.close(false); return true; } // 확인 시트가 열려 있으면 그것부터 닫는다
     if (!groupSheetEl.classList.contains('hidden')) { closeGroupSheet(); return true; }
     if (!sheetEl.classList.contains('hidden')) { closeSheet(); return true; }
-    for (const [panel, back] of [['viewPanel', 'viewBack'], ['sharePanel', 'shareBack'], ['ghPanel', 'ghBack'], ['ncPick', 'ncPickBack'], ['installPanel', 'installBack'], ['trashPanel', 'trashBack'], ['rtrashPanel', 'rtrashBack'], ['invitePanel', 'inviteBack'], ['newChat', 'newChatBack'], ['projSettings', 'projBack'], ['memberInfo', 'memberBack'], ['roomSettings', 'roomBack'], ['tunnelPanel', 'tunnelBack'],
+    for (const [panel, back] of [['viewPanel', 'viewBack'], ['sharePanel', 'shareBack'], ['ghPanel', 'ghBack'], ['ncPick', 'ncPickBack'], ['installPanel', 'installBack'], ['trashPanel', 'trashBack'], ['rtrashPanel', 'rtrashBack'], ['invitePanel', 'inviteBack'], ['newChat', 'newChatBack'], ['projSettings', 'projBack'], ['memberInfo', 'memberBack'], ['roomSettings', 'roomBack'], ['tunnelPanel', 'tunnelBack'], ['socialPanel', 'socialBack'],
       ['agentPicker', 'agentBack'], ['madePanel', 'madeBack']]) {
       if (!$(panel).classList.contains('hidden')) { $(back).click(); return true; }
     }
@@ -3397,17 +3440,18 @@
     renderTools();
   });
   let settingsPage = null;
-  const SET_PARENT = { perm: 'ai', 'claude-account': 'ai', 'claude-brain': 'ai', 'codex-account': 'ai', 'codex-brain': 'ai' }; // 뒤로 가기는 한 단계씩
+  const SET_PARENT = { 'claude-account': 'ai', 'claude-brain': 'ai', 'codex-account': 'ai', 'codex-brain': 'ai' }; // 뒤로 가기는 한 단계씩
   function showSettingsPage(page) {
     if (page === 'claude' || page === 'codex') page = 'ai'; // 예전 화면(AI → Claude/Codex)은 AI 화면으로 합쳤다. 감자 앱 링크·뒤로 가기 기록 호환
+    if (page === 'connect') page = null; // 예전 "연결" 화면의 줄들은 더보기 첫 화면의 묶음으로 옮겼다
     navNote();
     settingsPage = page;
     if (page === 'tools') renderTools();
     if (page === 'perm') renderPerm();
+    if (page === 'sched') renderAllSched();
     if (page === 'codex-account') { cxDelMode = false; renderCodex(); cxCall('status').then(loadCodexUsage); } else clearTimeout(cxTimer);
     if (page === 'codex-brain') loadCxBrain();
     $('setList').classList.toggle('hidden', !!page);
-    $('setInfo').classList.toggle('hidden', !!page);
     for (const el of settingsEl.querySelectorAll('.set-page')) el.classList.toggle('hidden', el.id !== `page-${page}`);
     $('settingsTitle').textContent = page ? $(`page-${page}`).dataset.title : '⚙️ 설정';
     $('settingsHead').textContent = page ? $(`page-${page}`).dataset.title : '더보기'; // 새 디자인: 큰 제목은 화면 안에
@@ -3416,8 +3460,54 @@
     updateGnb(); // 하위 화면에서는 아래 메뉴를 숨긴다
   }
   $('setList').addEventListener('click', (e) => {
-    const b = e.target.closest('.set-row');
+    const b = e.target.closest('.set-row[data-page]'); // GitHub·유튜브·인스타·접속 줄은 따로 창을 연다
     if (b) showSettingsPage(b.dataset.page);
+  });
+  // 더보기 첫 화면의 묶음 제목과 새 줄 글
+  for (const [id, key] of [['gSelfH', 'more.gSelf'], ['gLinkedH', 'more.gLinked'], ['gAccessH', 'more.gAccess'], ['gSecurityH', 'more.gSecurity'], ['gEtcH', 'more.gEtc'], ['gConsoleH', 'more.gConsole'],
+    ['themeRowTitle', 'more.themeRow'], ['themeRowSub', 'more.themeRowSub'], ['langRowTitle', 'more.langRow'], ['langRowSub', 'more.langRowSub'], ['logoutRowTitle', 'more.logoutRow'], ['logoutRowSub', 'more.logoutRowSub'],
+    ['schedRowTitle', 'more.schedRow'], ['schedRowSub', 'more.schedRowSub'], ['pwRowTitle', 'more.pwRow'], ['pwRowSub', 'more.pwRowSub'],
+    ['infoRowTitle', 'more.infoRow'], ['infoRowSub', 'more.infoRowSub']]) $(id).textContent = window.GAMJA_I18N.t(key);
+  $('page-sched').dataset.title = window.GAMJA_I18N.t('sched.roomTitle');
+  $('page-info').dataset.title = window.GAMJA_I18N.t('more.infoPage');
+  $('page-theme').dataset.title = window.GAMJA_I18N.t('more.themePage');
+  $('page-security').dataset.title = window.GAMJA_I18N.t('more.pwPage');
+  $('page-perm').dataset.title = window.GAMJA_I18N.t('perm.pageTitle');
+  // ⏰ 모든 방의 예약된 일: 방마다 묶어서 보여 주고, 방 설정과 같은 방법으로 바꾼다
+  async function renderAllSched() {
+    const T = window.GAMJA_I18N.t;
+    const box = $('allSchedBody');
+    let items;
+    try { items = (await api('/api/sched?all=1')).items || []; } catch (err) { box.innerHTML = `<p class="settings-note err">${escapeHtml(err.message)}</p>`; return; }
+    if (settingsPage !== 'sched') return;
+    const byRoom = new Map();
+    for (const it of items) { if (!byRoom.has(it.project)) byRoom.set(it.project, []); byRoom.get(it.project).push(it); }
+    let html = `<p class="settings-note">${escapeHtml(T('sched.roomNote'))}</p>`;
+    if (!items.length) html += `<div class="fr-list"><div class="fr-row sched-empty"><span class="fr-mid"><small>${escapeHtml(T('sched.empty'))}</small></span></div></div>`;
+    for (const [room, list] of byRoom) {
+      const name = !isGone(room) && crewOf(room) === '' ? ROOT_NAME : crewLabel(isGone(room) ? goneName(room) : room);
+      html += `<h3><button class="sched-room" type="button" data-room="${escapeHtml(room)}">💬 ${escapeHtml(name)} ›</button></h3><div class="fr-list">` +
+        list.map((it) => schedRowHtml(it, room)).join('') + '</div>';
+    }
+    box.innerHTML = html;
+  }
+  async function updateAllSched(room, id, change) {
+    try { await api('/api/sched/update', { project: room, id, ...change }); } catch (err) { alert(err.message); }
+    renderAllSched();
+  }
+  $('allSchedBody').addEventListener('click', async (e) => {
+    const go = e.target.closest('.sched-room');
+    if (go) { selectProject(go.dataset.room); return; }
+    const b = e.target.closest('.sched-mini');
+    if (!b) return;
+    const row = b.closest('.sched-row');
+    if (b.dataset.sact === 'pause') return updateAllSched(row.dataset.room, row.dataset.sid, { paused: !row.classList.contains('paused') });
+    const ok = await gSheet({ title: window.GAMJA_I18N.t('sched.delAsk'), message: row.querySelector('b').textContent, ok: window.GAMJA_I18N.t('sched.del'), danger: true });
+    if (ok) updateAllSched(row.dataset.room, row.dataset.sid, { remove: true });
+  });
+  $('allSchedBody').addEventListener('change', (e) => {
+    const t = e.target.closest('.sched-time');
+    if (t && t.value) { const row = t.closest('.sched-row'); updateAllSched(row.dataset.room, row.dataset.sid, { time: t.value }); }
   });
   for (const id of ['page-ai']) $(id).addEventListener('click', (e) => { // AI 모델 안의 하위 화면 이동
     const b = e.target.closest('.set-row[data-page]');
@@ -3992,6 +4082,127 @@
     const find = $('ghRepoFind');
     if (find) find.addEventListener('input', () => { ghRepoQuery = find.value; const pos = find.selectionStart; renderGh().then(() => { const f = $('ghRepoFind'); if (f) { f.focus(); f.setSelectionRange(pos, pos); } }); });
   }
+  // 📣 게시 계정 (유튜브·인스타): 확인 카드에서 "확정하고 올리기"를 누르면 감자알이 올린다. 비밀값은 입력만 받고 다시 보여 주지 않는다
+  const socialEl = $('socialPanel');
+  const socialBody = $('socialBody');
+  let socialTimer = null;
+  let socialState = null;
+  let socialErr = { youtube: '', instagram: '' };
+  let socialOnly = 'youtube'; // 유튜브 연결·인스타 연결 줄 중 누른 쪽만 보여 준다
+  for (const [id, key] of [['ytRowTitle', 'social.ytRow'], ['ytRowSub', 'social.ytRowSub'], ['igRowTitle', 'social.igRow'], ['igRowSub', 'social.igRowSub']]) $(id).textContent = window.GAMJA_I18N.t(key);
+  function renderSocial() {
+    const T = window.GAMJA_I18N.t;
+    const s = socialState;
+    if (!s) { socialBody.innerHTML = `<p class="settings-note">${escapeHtml(T('gh.loading'))}</p>`; return; }
+    // 다시 그려도 입력하던 글은 지킨다
+    const keep = {};
+    for (const el of socialBody.querySelectorAll('input[id]')) if (el.type !== 'radio') keep[el.id] = el.value;
+    const steps = (key) => `<ol class="social-steps">${T(key).split('\n').map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ol>`;
+    const err = (w) => (socialErr[w] ? `<p class="settings-note err">⚠️ ${escapeHtml(socialErr[w])}</p>` : '');
+    const field = (id, label, type = 'text', ph = '') => `<label>${escapeHtml(label)}<input id="${id}" type="${type}" placeholder="${escapeHtml(ph)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
+    const y = s.youtube, g = s.instagram;
+    let html = `<p class="settings-note">${escapeHtml(T('social.intro'))}</p>`;
+    // ▶️ 유튜브
+    if (socialOnly !== 'youtube') {} else if (y.connected) {
+      html += err('youtube');
+      html += `<div class="share-card"><div class="share-icon">▶️</div><b>${escapeHtml(y.channel ? y.channel.title : T('social.yt'))}</b>` +
+        (y.authBad ? `<small class="gh-bad">● ${escapeHtml(T('social.authBad'))}</small>` : `<small class="gh-ok">● ${escapeHtml(T('gh.connected'))}</small>`) + '</div>' +
+        `<p class="settings-note">${escapeHtml(T('social.ytPrivacy'))}</p><div class="radio-list">` +
+        ['public', 'unlisted', 'private'].map((v) => `<label><input type="radio" name="ytPrivacy" value="${v}"${y.privacy === v ? ' checked' : ''}> ${escapeHtml(T('social.priv.' + v))}</label>`).join('') + '</div>' +
+        (y.authBad ? `<button class="settings-save" type="button" data-soc="ytStart">${escapeHtml(T('social.ytReconnect'))}</button>` : '') +
+        `<button class="settings-danger" type="button" data-soc="ytOff">${escapeHtml(T('social.off'))}</button>`;
+    } else {
+      html += err('youtube') + steps('social.ytSteps') +
+        `<p class="settings-row"><span>${escapeHtml(T('social.redirect'))}</span><b class="gh-small" data-no-i18n>${escapeHtml(s.redirect)}</b></p>` +
+        field('ytClientId', T('social.ytClientId'), 'text', '….apps.googleusercontent.com') +
+        field('ytClientSecret', T('social.ytClientSecret'), 'password', y.hasClient ? T('social.keepSecret') : '') +
+        `<button class="settings-save" type="button" data-soc="ytStart">${escapeHtml(T('social.ytLogin'))}</button>` +
+        `<p class="settings-note">${escapeHtml(T('social.ytWarn'))}</p>` +
+        (y.waiting ? `<p class="settings-note">${escapeHtml(T('social.ytWaiting'))}</p>` + field('ytPaste', T('social.ytPaste'), 'url', 'http://127.0.0.1:…') +
+          `<button class="settings-ghost" type="button" data-soc="ytPaste">${escapeHtml(T('social.ytPasteBtn'))}</button>` : '');
+    }
+    // 📸 인스타그램
+    if (socialOnly !== 'instagram') {} else if (g.connected) {
+      html += err('instagram');
+      html += `<div class="share-card"><div class="share-icon">📸</div><b>@${escapeHtml(g.username)}</b>` +
+        (g.authBad ? `<small class="gh-bad">● ${escapeHtml(T('social.authBad'))}</small>` : `<small class="gh-ok">● ${escapeHtml(T('gh.connected'))}${g.page ? ` · ${escapeHtml(g.page)}` : ''}</small>`) + '</div>' +
+        (g.others.length > 1 ? `<p class="settings-note">${escapeHtml(T('social.igPick'))}</p><div class="radio-list">` +
+          g.others.map((o) => `<label><input type="radio" name="igPick" value="${escapeHtml(o.igId)}"${o.username === g.username ? ' checked' : ''}> @${escapeHtml(o.username)} <span>${escapeHtml(o.page)}</span></label>`).join('') + '</div>' : '') +
+        `<p class="settings-note">${escapeHtml(T('social.igOnlyReels'))}</p>` +
+        (g.authBad ? field('igToken', T('social.igToken'), 'password') + `<button class="settings-save" type="button" data-soc="igConnect">${escapeHtml(T('social.igConnect'))}</button>` : '') +
+        `<button class="settings-danger" type="button" data-soc="igOff">${escapeHtml(T('social.off'))}</button>`;
+    } else {
+      html += err('instagram') + steps('social.igSteps') +
+        field('igAppId', T('social.igAppId'), 'text') +
+        field('igAppSecret', T('social.igAppSecret'), 'password', g.appId ? T('social.keepSecret') : '') +
+        field('igToken', T('social.igToken'), 'password') +
+        `<button class="settings-save" type="button" data-soc="igConnect">${escapeHtml(T('social.igConnect'))}</button>` +
+        `<p class="settings-note">${escapeHtml(T('social.igOnlyReels'))}</p>`;
+    }
+    html += `<p class="settings-note">🔒 ${escapeHtml(T('social.keyNote'))}</p>`;
+    socialBody.innerHTML = html;
+    for (const [id, v] of Object.entries(keep)) { const el = $(id); if (el) el.value = v; }
+    if (!keep.ytClientId && $('ytClientId') && y.clientId) $('ytClientId').value = y.clientId;
+    if (!keep.igAppId && $('igAppId') && g.appId) $('igAppId').value = g.appId;
+  }
+  async function loadSocial() {
+    try { socialState = await api('/api/social/status'); } catch (err) { return toast(err.message); }
+    if (!socialEl.classList.contains('hidden')) renderSocial();
+  }
+  const openSocial = (which) => {
+    socialOnly = which;
+    $('socialTitle').textContent = window.GAMJA_I18N.t(which === 'youtube' ? 'social.ytTitle' : 'social.igTitle');
+    socialEl.classList.remove('hidden');
+    socialErr = { youtube: '', instagram: '' };
+    socialState = null; renderSocial(); loadSocial();
+    clearInterval(socialTimer);
+    // 구글 로그인을 기다리는 동안만 연결됐는지 따라간다
+    socialTimer = setInterval(async () => {
+      if (!socialState || !socialState.youtube.waiting) return;
+      const was = socialState.youtube.connected;
+      try { socialState = await api('/api/social/status'); } catch { return; }
+      if (socialState.youtube.connected !== was || !socialState.youtube.waiting) renderSocial();
+    }, 3000);
+  };
+  $('ytBtn').onclick = () => openSocial('youtube');
+  $('igBtn').onclick = () => openSocial('instagram');
+  $('socialBack').onclick = () => { clearInterval(socialTimer); socialEl.classList.add('hidden'); };
+  socialBody.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-soc]');
+    if (!b) return;
+    const T = window.GAMJA_I18N.t;
+    const act = b.dataset.soc;
+    const val = (id) => ($(id) ? $(id).value.trim() : '');
+    const which = act.startsWith('yt') ? 'youtube' : 'instagram';
+    if ((act === 'ytOff' || act === 'igOff') && !confirm(T('social.offConfirm'))) return;
+    b.disabled = true;
+    socialErr[which] = '';
+    try {
+      if (act === 'ytStart') {
+        const r = await api('/api/social/youtube/setup', { clientId: val('ytClientId') || socialState.youtube.clientId, clientSecret: val('ytClientSecret') });
+        window.open(r.authUrl, '_blank', 'noopener');
+        socialState = await api('/api/social/status');
+      } else if (act === 'ytPaste') {
+        socialState = await api('/api/social/youtube/finish', { url: val('ytPaste') });
+        toast(T('social.done'));
+      } else if (act === 'igConnect') {
+        socialState = await api('/api/social/instagram/connect', { appId: val('igAppId') || socialState.instagram.appId, appSecret: val('igAppSecret'), token: val('igToken') });
+        toast(T('social.done'));
+      } else if (act === 'ytOff') socialState = await api('/api/social/disconnect', { which: 'youtube' });
+      else if (act === 'igOff') socialState = await api('/api/social/disconnect', { which: 'instagram' });
+      for (const id of ['ytClientSecret', 'igAppSecret', 'igToken', 'ytPaste']) if ($(id)) $(id).value = ''; // 비밀값은 화면에 남기지 않는다
+    } catch (err) { socialErr[which] = err.message; }
+    renderSocial();
+  });
+  socialBody.addEventListener('change', async (e) => {
+    const el = e.target;
+    try {
+      if (el.name === 'ytPrivacy') socialState = await api('/api/social/settings', { ytPrivacy: el.value });
+      else if (el.name === 'igPick') { socialErr.instagram = ''; socialState = await api('/api/social/instagram/connect', { appId: socialState.instagram.appId, igId: el.value }); }
+      else return;
+    } catch (err) { socialErr[el.name === 'igPick' ? 'instagram' : 'youtube'] = err.message; }
+    renderSocial();
+  });
   const ghSave = (body) => api('/api/github/settings', body);
   $('ghBtn').onclick = () => {
     ghEl.classList.remove('hidden');
@@ -4249,7 +4460,6 @@
     $('installDev').classList.toggle('hidden', !proUi);
     installEl.classList.remove('hidden');
   }
-  $('installBtn').onclick = openInstall;
   $('installBack').onclick = () => installEl.classList.add('hidden');
   $('installCopy').onclick = async () => {
     try { await navigator.clipboard.writeText(installUrl()); toast(window.GAMJA_I18N.t('install.copied')); }
@@ -4545,6 +4755,8 @@
       html += `<div class="perm-card blocked-note"><b>${escapeHtml(window.GAMJA_I18N.t('perm.blockedTitle'))}</b>` +
         `<code data-no-i18n>${escapeHtml(b.cmd)}</code><small>⚠️ ${escapeHtml(b.why)}</small></div>`;
     }
+    // ⏰ 예약 등록 카드 · 📝 확인 카드 (크루가 만들고 사용자가 누른다)
+    for (const c of (m.cards || [])) html += schedCardHtml(c);
     const acts = !streaming && m.text && m.role === 'bot'
       ? `<span class="msg-acts"><button class="speak-btn" type="button" title="읽어주기">🔊</button>` +
         `<button class="speak-btn copy-msg-btn" type="button" title="${escapeHtml(window.GAMJA_I18N.t('msg.copy'))}">📋</button></span>` : '';
@@ -4552,6 +4764,7 @@
     if (streaming && view.extraHtml === html) return; // 답이 오는 중: 도구 목록 등이 그대로면 다시 그리지 않는다
     view.extraHtml = html;
     view.extra.innerHTML = html;
+    if (m.cards && m.cards.length) { fillReviewMedia(view.extra); resumePubPolls(view.extra); }
     const sb = view.extra.querySelector('.speak-btn:not(.copy-msg-btn)');
     if (sb) sb.onclick = () => speak(m.text, true, view.bubble);
     const cb = view.extra.querySelector('.copy-msg-btn');
@@ -4575,6 +4788,207 @@
       if (!ok) gCopy(window.GAMJA_I18N.t('msg.copy'), text);
     };
   }
+
+  // ⏰ 예약된 일: 요일 글 (매일 · 평일 · 주말 · 월,수,금)
+  function schedDaysText(days) {
+    const T = window.GAMJA_I18N.t;
+    const d = [...(days || [])].sort().join(',');
+    if (d === '0,1,2,3,4,5,6') return T('sched.everyday');
+    if (d === '1,2,3,4,5') return T('sched.weekdays');
+    if (d === '0,6') return T('sched.weekend');
+    const names = T('sched.dayNames').split(',');
+    return (days || []).map((i) => names[i]).join(', ');
+  }
+  // 언제: 반복이면 "매일 09:00", 한 번만이면 "한 번 · 12월 4일 14:20"
+  function schedWhenText(it) {
+    const T = window.GAMJA_I18N.t;
+    if (!it.once) return `${schedDaysText(it.days)} ${it.time}`;
+    const [y, mo, d] = it.once.split('-').map(Number);
+    const date = new Date(y, mo - 1, d).toLocaleDateString(window.GAMJA_I18N.lang === 'en' ? 'en-US' : 'ko-KR', { month: 'short', day: 'numeric' });
+    return T('sched.once', { when: `${date} ${it.time}` });
+  }
+  const REVIEW_IMG = /\.(png|jpe?g|webp|gif)$/i, REVIEW_VID = /\.(mp4|webm|mov)$/i;
+  function schedCardHtml(c) {
+    const T = window.GAMJA_I18N.t;
+    const done = c.status !== 'pending';
+    const btn = (act, label, cls = '') => `<button class="sched-btn ${cls}" type="button" data-act="${act}">${escapeHtml(label)}</button>`;
+    const doneLine = done ? `<div class="sched-done">${escapeHtml(T('sched.st.' + c.status))}</div>` : '';
+    if (c.type === 'sched') {
+      return `<div class="sched-card" data-id="${escapeHtml(c.id)}"><b>${escapeHtml(T('sched.askTitle'))}</b>` +
+        `<div class="sched-when">⏰ ${escapeHtml(schedWhenText(c))} · ${escapeHtml(c.title)}</div>` +
+        `<small class="sched-prompt">${escapeHtml(c.prompt.length > 240 ? c.prompt.slice(0, 240) + '…' : c.prompt)}</small>` +
+        `<small>${escapeHtml(T(c.confirm ? 'sched.withConfirm' : 'sched.noConfirm'))}</small>` +
+        (done ? doneLine : `<div class="perm-btns">${btn('ok', T('sched.add'), 'main')}${btn('no', T('sched.cancel'), 'ghost')}</div>`) + '</div>';
+    }
+    const media = (c.files || []).map((f) => {
+      const name = f.split('/').pop();
+      if (REVIEW_IMG.test(f)) return `<img class="review-m" data-rel="${escapeHtml(f)}" alt="${escapeHtml(name)}" loading="lazy">`;
+      if (REVIEW_VID.test(f)) return `<span class="review-vid"><video class="review-m" data-rel="${escapeHtml(f)}" controls playsinline preload="metadata" controlslist="nodownload noplaybackrate" disablepictureinpicture></video><button type="button" class="review-big" data-no-i18n title="${escapeHtml(T('review.big'))}" aria-label="${escapeHtml(T('review.big'))}">⛶</button></span>`;
+      return `<a class="file-chip review-m" data-rel="${escapeHtml(f)}" download="${escapeHtml(name)}">📄 ${escapeHtml(name)}</a>`;
+    }).join('');
+    const to = c.to && c.to.length ? c.to : null;
+    return `<div class="sched-card review-card" data-id="${escapeHtml(c.id)}"${pubActive(c) ? ' data-pub="1"' : ''}><b>${escapeHtml(T('review.title'))}${c.schedTitle ? ` · ⏰ ${escapeHtml(c.schedTitle)}` : ''}</b>` +
+      (c.title ? `<div class="sched-when">${escapeHtml(c.title)}</div>` : '') +
+      (media ? `<div class="review-media">${media}</div>` : '') +
+      (c.text ? `<div class="review-text" data-no-i18n>${escapeHtml(c.text)}</div>` : '') +
+      `<div class="perm-btns review-tools">${(c.files || []).some((f) => REVIEW_VID.test(f) || REVIEW_IMG.test(f)) ? btn('share', T('review.share'), 'ghost') : ''}${c.text ? btn('copy', T('review.copy'), 'ghost') : ''}${(c.files || []).length ? btn('save', T('review.save'), 'ghost') : ''}</div>` +
+      (to ? `<div class="pub-to">📣 ${escapeHtml(T('pub.to', { where: to.map((x) => T('pub.' + x)).join(' · ') }))}</div>` : '') +
+      (done ? doneLine : `<small>${escapeHtml(T(to ? 'pub.note' : 'review.note'))}</small><div class="perm-btns">${btn('ok', T(to ? 'pub.ok' : 'review.ok'), 'main')}${btn('edit', T('review.edit'))}${btn('skip', T('review.skip'), 'ghost')}</div>`) +
+      (to && c.publish ? `<div class="pub-box">${pubHtml(c)}</div>` : '') + '</div>';
+  }
+  // 📣 확정한 뒤 올리는 진행 상황: 곳마다 한 줄 (올리는 중 / 올렸어요 + 보기 / 실패 + 이유), 실패가 있으면 다시 시도
+  const pubActive = (c) => !!(c.publish && Object.values(c.publish).some((v) => v.state === 'waiting' || v.state === 'uploading'));
+  function pubHtml(c) {
+    const T = window.GAMJA_I18N.t;
+    let failed = false;
+    const lines = (c.to || []).map((t) => {
+      const v = (c.publish || {})[t] || { state: 'waiting' };
+      const name = escapeHtml(T('pub.' + t));
+      if (v.state === 'done') return `<div class="pub-line ok">✅ ${name} · ${escapeHtml(T('pub.done'))}${v.url ? ` <a href="${escapeHtml(v.url)}" target="_blank" rel="noopener">${escapeHtml(T('pub.view'))}</a>` : ''}</div>`;
+      if (v.state === 'error') { failed = true; return `<div class="pub-line err">⚠️ ${name} · ${escapeHtml(T('pub.failed'))}<small data-no-i18n>${escapeHtml(v.error || '')}</small></div>`; }
+      return `<div class="pub-line">⏳ ${name} · ${escapeHtml(T(v.state === 'uploading' ? 'pub.uploading' : 'pub.waiting'))}</div>`;
+    }).join('');
+    return lines + (failed && !pubActive(c) ? `<button class="sched-btn" type="button" data-act="retry">🔁 ${escapeHtml(T('pub.retry'))}</button>` : '');
+  }
+  function updatePub(card, c) {
+    if (!c || !c.to) return;
+    let box = card.querySelector('.pub-box');
+    if (!box) { box = document.createElement('div'); box.className = 'pub-box'; card.appendChild(box); }
+    box.innerHTML = pubHtml(c);
+    for (const m of history || []) { const x = (m.cards || []).find((y) => y.id === c.id); if (x) { x.status = c.status; x.publish = c.publish; } }
+    if (pubActive(c)) pollPub(card, c.id, project);
+  }
+  const pubPolls = new Set(); // 진행 상황을 따라가는 카드 id
+  function pollPub(card, id, room) {
+    if (pubPolls.has(id)) return;
+    pubPolls.add(id);
+    setTimeout(async () => {
+      pubPolls.delete(id);
+      if (!document.contains(card) || room !== project) return; // 다른 방으로 갔으면 멈춘다 (돌아오면 다시 따라간다)
+      let r;
+      try { r = await api(`/api/sched/card?project=${encodeURIComponent(room)}&id=${encodeURIComponent(id)}`); }
+      catch (err) { if (err.message !== 'unauthorized' && !/지나간|404/.test(err.message)) pollPub(card, id, room); return; }
+      updatePub(card, r.card);
+    }, 3000);
+  }
+  function resumePubPolls(root) {
+    for (const card of root.querySelectorAll('.review-card[data-pub]')) pollPub(card, card.dataset.id, project);
+  }
+  // 확인 카드의 사진·영상: 결과물 보기와 같은 주소(잠깐 쓰는 열쇠)로 연다. 열쇠는 방마다 몇 분 동안 다시 쓴다
+  const reviewBase = new Map(); // project -> { at, base }
+  async function reviewBaseOf(room) {
+    const hit = reviewBase.get(room);
+    if (hit && Date.now() - hit.at < 5 * 60000) return hit.base;
+    const d = await api(`/api/preview-files?project=${encodeURIComponent(room)}`);
+    const base = `/preview/${d.token}/${encodeURIComponent(d.project)}/`;
+    reviewBase.set(room, { at: Date.now(), base });
+    return base;
+  }
+  async function fillReviewMedia(root) {
+    const els2 = [...root.querySelectorAll('.review-m[data-rel]')];
+    if (!els2.length) return;
+    let base;
+    try { base = await reviewBaseOf(project); } catch { return; }
+    for (const el of els2) {
+      const src = base + el.dataset.rel.split('/').map(encodeURIComponent).join('/');
+      if (el.tagName === 'A') el.href = src;
+      else { el.src = src; if (el.tagName === 'IMG') el.onclick = () => openPhoto(src); }
+    }
+  }
+  // 📤 앱으로 보내기: 폰의 공유 창으로 영상(없으면 사진)을 유튜브·인스타 앱에 넘긴다. 연결 설정이 필요 없다.
+  // 캡션은 먼저 복사해 둔다 (공유 창에 글을 같이 넣으면 영상 대신 글만 받는 앱이 있어서 파일만 보낸다)
+  const SHARE_MIME = { mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+  async function shareReviewToApp(card, b) {
+    const T = window.GAMJA_I18N.t;
+    const textEl = card.querySelector('.review-text');
+    const caption = textEl ? textEl.textContent : '';
+    const media = [...card.querySelectorAll('.review-m[data-rel]')].filter((el) => el.tagName !== 'A' && el.getAttribute('src'));
+    const vids = media.filter((el) => el.tagName === 'VIDEO');
+    const pick = vids.length ? vids.slice(0, 1) : media; // 영상은 한 편만, 사진은 여러 장
+    let copied = false;
+    if (caption) { try { await navigator.clipboard.writeText(caption); copied = true; } catch { /* 복사 못 해도 보내기는 한다 */ } }
+    if (!navigator.share || !navigator.canShare || !pick.length) {
+      for (const el of pick) { const a = document.createElement('a'); a.href = el.getAttribute('src'); a.download = el.dataset.rel.split('/').pop(); document.body.appendChild(a); a.click(); a.remove(); }
+      return toast(T('review.shareNo'), copied ? T('review.shareCopied') : '');
+    }
+    // 큰 영상은 받는 데 시간이 걸려 누른 직후의 허락이 끝날 수 있다. 받아 둔 파일은 카드에 남겨 두고, 그때는 한 번 더 누르게 한다
+    if (!card._shareFiles) {
+      b.disabled = true;
+      const old = b.textContent; b.textContent = T('review.sharePrep');
+      try {
+        card._shareFiles = await Promise.all(pick.map(async (el) => {
+          const name = el.dataset.rel.split('/').pop();
+          const r = await fetch(el.getAttribute('src'));
+          if (!r.ok) throw new Error(String(r.status));
+          const blob = await r.blob();
+          return new File([blob], name, { type: SHARE_MIME[(name.split('.').pop() || '').toLowerCase()] || blob.type });
+        }));
+      } catch (err) { card._shareFiles = null; toast(T('review.shareFail'), err.message); return; }
+      finally { b.disabled = false; b.textContent = old; }
+    }
+    const files = card._shareFiles;
+    if (!navigator.canShare({ files })) return toast(T('review.shareNo2'));
+    try { await navigator.share({ files }); toast(T('review.shareSent'), copied ? T('review.shareCopied') : ''); }
+    catch (err) {
+      if (err.name === 'AbortError') return; // 공유 창을 닫았다
+      if (err.name === 'NotAllowedError') return toast(T('review.shareAgain'));
+      toast(T('review.shareFail'), err.message);
+    }
+  }
+  els.messages.addEventListener('click', async (e) => {
+    const big = e.target.closest('.review-big');
+    if (big) {
+      const v = big.parentElement.querySelector('video');
+      if (v && v.src) { v.pause(); openVideoBig(v.getAttribute('src'), v.dataset.rel.split('/').pop()); }
+      return;
+    }
+    const b = e.target.closest('.sched-btn');
+    if (!b) return;
+    const T = window.GAMJA_I18N.t;
+    const card = b.closest('.sched-card');
+    const act = b.dataset.act;
+    if (act === 'copy') {
+      const text = card.querySelector('.review-text').textContent;
+      let ok = false;
+      try { await navigator.clipboard.writeText(text); ok = true; } catch { /* 아래 방법으로 */ }
+      if (!ok) gCopy(T('review.copy'), text);
+      return;
+    }
+    if (act === 'share') { await shareReviewToApp(card, b); return; }
+    if (act === 'save') { // 사진·영상을 하나씩 내려받는다
+      for (const el of card.querySelectorAll('.review-m')) {
+        const href = el.getAttribute('href') || el.getAttribute('src');
+        if (!href) continue;
+        const a = document.createElement('a');
+        a.href = href; a.download = el.dataset.rel.split('/').pop();
+        document.body.appendChild(a); a.click(); a.remove();
+      }
+      return;
+    }
+    if (act === 'retry') {
+      b.disabled = true;
+      try { const r = await api('/api/sched/answer', { project, id: card.dataset.id, action: 'retry' }); updatePub(card, r.card); }
+      catch (err) { b.disabled = false; alert(err.message); }
+      return;
+    }
+    const buttons = card.querySelectorAll('.perm-btns:not(.review-tools) .sched-btn');
+    buttons.forEach((x) => { x.disabled = true; });
+    let r;
+    try { r = await api('/api/sched/answer', { project, id: card.dataset.id, action: act }); }
+    catch (err) { buttons.forEach((x) => { x.disabled = false; }); return alert(err.message); }
+    // 답한 뒤에는 버튼 대신 결과 한 줄
+    const box = b.closest('.perm-btns');
+    const note = box.previousElementSibling && box.previousElementSibling.tagName === 'SMALL' && card.classList.contains('review-card') ? box.previousElementSibling : null;
+    if (note) note.remove();
+    box.outerHTML = `<div class="sched-done">${escapeHtml(T(r.card && r.card.publish && r.status === 'approved' ? 'pub.started' : 'sched.st.' + r.status))}</div>`;
+    for (const m of history || []) { const c = (m.cards || []).find((x) => x.id === card.dataset.id); if (c) c.status = r.status; }
+    if (r.card && r.card.publish) updatePub(card, r.card);
+    if (act === 'edit') {
+      els.input.value = T('review.editPrefill', { title: (card.querySelector('.sched-when') || {}).textContent || '' });
+      els.input.focus();
+      els.input.dispatchEvent(new Event('input'));
+    }
+  });
 
   // 허용 카드: 고른 뒤 허용했으면 하던 일을 이어서 해 달라고 자동으로 보낸다
   els.messages.addEventListener('click', async (e) => {
@@ -4846,6 +5260,7 @@
               if (d.sessionId) { sessionId = d.sessionId; }
               bot.meta = d.meta || ''; // 서버가 만든 "시간 · 토큰" 표시
               if (d.install) bot.install = d.install;
+              if (d.cards) bot.cards = d.cards;
               if (d.denied) bot.denied = d.denied;
               if (d.blocked) bot.blocked = d.blocked;
               if (d.denials && d.denials.length) {
@@ -5479,10 +5894,11 @@
         line.append(track, pct, el('small', '', when));
         return line;
       };
-      for (const b of [home, other]) {
-        const d = data[b];
-        if (!d || !d.ready) continue; // 연결된 두뇌만
-        for (const a of d.accounts) {
+      // 순서는 늘 같게: 두뇌 A→Z(Claude→Codex), 그 안에서 계정 주소 A→Z (방 두뇌·지금 쓰는 계정에 따라 바뀌지 않게. 사용자 요청)
+      const rows = ['claude', 'codex'].flatMap((b) => (data[b] && data[b].ready ? data[b].accounts.map((a) => ({ b, a, d: data[b] }))
+        .sort((x, y) => String(x.a.email || '').toLowerCase().localeCompare(String(y.a.email || '').toLowerCase())) : [])); // 연결된 두뇌만
+      for (const { b, a, d } of rows) {
+        {
           const on = b === home && a.active;
           const row = el('button', 'acct-row' + (on ? ' on' : ''));
           row.type = 'button';

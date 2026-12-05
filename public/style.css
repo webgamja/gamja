@@ -539,7 +539,7 @@ html.viewing, html.viewing body { touch-action: auto; } /* 결과물을 보는 �
 }
 
 /* ---------- 🐙 GitHub 연결 ---------- */
-#ghPanel { z-index: 30; }
+#ghPanel, #socialPanel { z-index: 30; }
 .gh-code {
   text-align: center; font: 700 34px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 4px;
   padding: 18px; margin: 12px 0; background: var(--composer); border: 1px solid var(--border); border-radius: 14px; user-select: all;
@@ -639,9 +639,12 @@ html.viewing, html.viewing body { touch-action: auto; } /* 결과물을 보는 �
 .view-frame { flex: 1; width: 100%; border: 0; background: #fff; }
 
 /* 설정 목록: 흰 상자 하나에 얇은 선으로 나뉜 줄 */
-.ui #setList { border-radius: 20px; background: var(--ui-card); overflow: hidden; }
+.ui #setList .set-group { border-radius: 20px; background: var(--ui-card); overflow: hidden; }
+.ui #setList > h3:first-child { margin-top: 0; }
 .ui #setList .set-row { margin: 0; border-radius: 0; background: transparent; border-bottom: 1px solid var(--ui-line); }
 .ui #setList .set-row:last-child { border-bottom: 0; }
+/* 더보기 › 예약된 일: 방 이름을 누르면 그 채팅방으로 */
+.sched-room { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 
 /* 선택: 노란 체크 원 (고른 것만 노랗게 차오른다). 글 오른쪽 끝에 놓는다 */
 .ui .settings-body input[type=radio] {
@@ -1062,6 +1065,26 @@ html.pre-tab body, body.in-tab { background: #fbf5e6; }
 .perm-btn.main { background: var(--me); color: var(--me-fg); }
 .perm-btn.ghost { background: transparent; color: var(--muted); }
 .perm-btn:disabled { opacity: .5; }
+/* ⏰ 예약 등록 카드 · 📝 확인 카드 */
+.sched-card { margin-top: 8px; padding: 12px 14px; border-radius: 14px; background: var(--bot); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 7px; }
+.sched-card b { font-size: 14px; }
+.sched-card small { font-size: 12px; line-height: 1.5; color: var(--muted); }
+.sched-when { font-size: 13.5px; font-weight: 700; }
+.sched-prompt { white-space: pre-wrap; }
+.sched-btn { flex: 1 1 auto; border: 0; border-radius: 12px; padding: 10px 12px; background: var(--input-bg); color: var(--bot-fg); font: inherit; font-size: 13px; font-weight: 800; }
+.sched-btn.main { background: var(--me); color: var(--me-fg); }
+.sched-btn.ghost { background: transparent; color: var(--muted); }
+.sched-btn:disabled { opacity: .5; }
+.sched-done { font-size: 13px; font-weight: 700; color: var(--muted); }
+.review-media { display: flex; gap: 6px; overflow-x: auto; }
+.review-media img, .review-media video { height: 180px; max-width: 100%; border-radius: 10px; object-fit: cover; background: var(--input-bg); flex: 0 0 auto; }
+.review-text { white-space: pre-wrap; font-size: 13.5px; line-height: 1.55; max-height: 260px; overflow-y: auto; padding: 8px 10px; border-radius: 10px; background: var(--input-bg); }
+.review-tools .sched-btn { flex: 0 1 auto; padding: 6px 10px; font-size: 12px; }
+.sched-row { display: flex; align-items: center; gap: 6px; }
+.sched-row.paused .fr-mid { opacity: .55; }
+.sched-time { border: 1px solid var(--border); border-radius: 10px; padding: 6px 6px; background: var(--input-bg); color: var(--bot-fg); font: inherit; font-size: 13px; }
+.sched-mini { border: 0; border-radius: 10px; padding: 7px 10px; background: var(--input-bg); color: var(--bot-fg); font: inherit; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.sched-mini.del { padding: 7px 8px; }
 .perm-note { opacity: .85; }
 /* 연결 상태 안내줄 (맨 위) */
 .conn-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 90; display: flex; align-items: center; justify-content: center; gap: 10px; padding: calc(8px + env(safe-area-inset-top)) 14px 8px; background: #191f28; color: #fff; font-size: 13px; font-weight: 700; text-align: center; }
@@ -1340,3 +1363,16 @@ body.voice-on .speak-btn:not(.copy-msg-btn) { pointer-events: none; opacity: .3;
 .cd-make { display: block; width: 100%; height: 48px; margin-top: 14px; border: 0; border-radius: 14px; background: var(--accent); color: #fff; font: inherit; font-size: 16px; font-weight: 800; }
 .cd-make:active { filter: brightness(.95); }
 .cd-note { display: block; margin-top: 6px; text-align: center; font-size: 12px; opacity: .6; }
+/* 📣 확인 카드의 게시 진행 상황 · 게시 계정 화면 */
+.pub-to { font-size: 13px; font-weight: 700; }
+.pub-box { display: flex; flex-direction: column; gap: 5px; }
+.pub-line { font-size: 13px; line-height: 1.5; }
+.pub-line a { font-weight: 800; color: var(--accent, inherit); margin-left: 4px; }
+.pub-line small { display: block; color: var(--muted); }
+.pub-line.err { color: #d9534f; }
+.social-steps { margin: 4px 0 10px; padding-left: 20px; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.social-steps li { margin-bottom: 4px; }
+
+/* 확인 카드 영상: 크게 보기 버튼 */
+.review-vid { position: relative; flex: 0 0 auto; display: block; }
+.review-big { position: absolute; top: 6px; right: 6px; width: 34px; height: 34px; border: 0; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; font-size: 18px; line-height: 34px; padding: 0; cursor: pointer; }

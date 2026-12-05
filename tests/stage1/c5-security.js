@@ -61,7 +61,8 @@ async function startServer(dir, env = {}) {
   const p = port++;
   const logFile = path.join(dir, 'fake.log');
   const cookieFile = path.join(dir, 'cookie.txt');
-  const child = spawn(process.execPath, [SERVER], { cwd: dir, env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(p), APP_PASSWORD: PW, DATA_DIR: path.join(dir, 'data'), PROJECTS_DIR: path.join(dir, 'projects'), GAMJA_NO_MIGRATE: '1', CLAUDE_BIN: FAKE, FAKE_LOG: logFile, FAKE_COOKIE_FILE: cookieFile, FAKE_PORT: String(p), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [SERVER], { cwd: dir, env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(p), APP_PASSWORD: PW, DATA_DIR: path.join(dir, 'data'), PROJECTS_DIR: path.join(dir, 'projects'), GAMJA_NO_MIGRATE: '1', CLAUDE_BIN: FAKE, GAMJA_HOME: '', ALLOWED_TOOLS: '', CODEX_HOME: path.join(dir, 'codex'), CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), CLAUDE_CODE_OAUTH_TOKEN: 'fake-test-token', // 개발 폴더 .env(GAMJA_HOME 등)가 섞이지 않게 비워 둔다
+ FAKE_LOG: logFile, FAKE_COOKIE_FILE: cookieFile, FAKE_PORT: String(p), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   child.stdout.on('data', (d) => (log += d)); child.stderr.on('data', (d) => (log += d));
   for (let i = 0; i < 50; i++) { try { await rawReq(p, 'GET', '/api/me'); break; } catch { await sleep(200); } }
@@ -77,7 +78,7 @@ async function startServer(dir, env = {}) {
   };
 }
 async function chat(s, project, message) { // SSE 응답이 끝날 때까지 읽는다
-  return rawReq(s.p, 'POST', '/api/chat', { body: { project, message }, cookie: s.cookie });
+  return rawReq(s.p, 'POST', '/api/chat', { body: { project, message, brain: 'claude' }, cookie: s.cookie });
 }
 async function makeZip(file, crew, withMd) {
   const entries = [
@@ -117,23 +118,32 @@ const allowedOf = (call) => { const i = call.args.indexOf('--allowedTools'); ret
     ok('C5.pre', a2.status === 200 && before.includes('CX'), 'CX 규칙·이번만 허용이 있는 상태에서 크루만 사라짐');
     const zip = path.join(d, 'in.zip'); await makeZip(zip, 'CX', true);
     const nCalls = s.fakeCalls().length;
-    const imp = await rawReq(s.p, 'POST', '/api/rooms/import', { body: fs.readFileSync(zip), headers: { 'Content-Type': 'application/zip' }, cookie: s.cookie });
-    ok('C5.import', imp.status === 200 && imp.json.crewCreated === true && fs.existsSync(path.join(d, 'projects', 'CX', 'CLAUDE.md')), `가져오기 ${imp.status}: crewCreated=${imp.json.crewCreated}, 새 크루 폴더·지침 생성`);
+    // 지금 가져오기: 검사(inspect) → 설치(commit). 이름이 같아도 늘 새 크루(crew-xxxxxx)로 설치된다
+    const importZip = async (file) => {
+      const ins = await rawReq(s.p, 'POST', '/api/rooms/import/inspect', { body: fs.readFileSync(file), headers: { 'Content-Type': 'application/zip' }, cookie: s.cookie });
+      if (ins.status !== 200) return { status: ins.status, json: ins.json };
+      return s.api('POST', '/api/rooms/import/commit', { importId: ins.json.importId });
+    };
+    const imp = await importZip(zip);
+    const nf = String(imp.json.crewFolder || '');
+    ok('C5.import', imp.status === 200 && imp.json.status === 'done' && /^crew-[a-z0-9]{6}$/.test(nf) && fs.existsSync(path.join(d, 'projects', nf, 'CLAUDE.md')), `가져오기 ${imp.status}: ${JSON.stringify(imp.json).slice(0, 160)} → 새 크루 폴더·지침 생성`);
     const after = (await s.api('GET', '/api/perm')).json.rules.map((r) => r.crew);
-    ok('C5.perms', !after.includes('CX') && after.includes('CZ'), '새 크루 CX의 항상 허용 규칙 0, 다른 크루(CZ)는 유지');
-    ok('C5.disk', !/"CX"/.test(fs.readFileSync(path.join(d, 'data', 'permissions.json'), 'utf8')), '디스크에서도 CX 규칙 삭제');
+    ok('C5.perms', !after.includes(nf) && after.includes('CZ'), '새 크루의 항상 허용 규칙 0, 다른 크루(CZ)는 유지');
+    ok('C5.disk', !new RegExp(`"${nf}"`).test(fs.readFileSync(path.join(d, 'data', 'permissions.json'), 'utf8')), '디스크에도 새 크루 규칙 없음');
     const sum = s.fakeCalls().slice(nCalls)[0];
-    ok('C5.summary.args', sum && allowedOf(sum) === 'Read Grep Glob' && !allowedOf(sum).includes('Bash'), `요약 호출은 읽기 전용 도구만(--allowedTools "${sum && allowedOf(sum)}"), 크루 규칙을 쓰지 않음`);
-    ok('C5.summary.order', sum && Array.isArray(sum.permCrews) && !sum.permCrews.includes('CX'), `요약이 시작된 시점에 이미 CX 규칙이 비어 있음 (그때 규칙 보유 크루: ${sum && JSON.stringify(sum.permCrews)})`);
-    // permOnce: 새 방에서 실제 실행 인자로 확인
-    await chat(s, imp.json.room, '안녕');
+    const noTools = (c) => { const i = c.args.indexOf('--tools'); return i >= 0 && c.args[i + 1] === ''; };
+    ok('C5.summary.args', sum && (noTools(sum) || allowedOf(sum) === 'Read Grep Glob') && !allowedOf(sum).includes('Bash'), `인계 요약 호출은 도구 없이 또는 읽기 전용만 (--allowedTools "${sum && allowedOf(sum)}", 도구 없음=${sum && noTools(sum)})`);
+    ok('C5.summary.order', sum && Array.isArray(sum.permCrews) && !sum.permCrews.includes(nf), `요약이 시작된 시점에 새 크루 규칙 없음 (그때 규칙 보유 크루: ${sum && JSON.stringify(sum.permCrews)})`);
+    // permOnce: CX에 남은 "이번만 허용"이 같은 이름으로 가져온 새 방에 따라가지 않는지, 실제 실행 인자로 확인
+    await chat(s, imp.json.roomId, '안녕');
     const run = s.fakeCalls().filter((c) => c.args.includes('stream-json')).pop();
     ok('C5.once', run && run.cwd.includes('chat-') && !allowedOf(run).includes('Bash(ls /tmp)') && !allowedOf(run).includes('Bash(ls:*)'), '새 방의 첫 실행 인자에 이전 규칙(항상·이번만) 없음');
-    // 이미 있는 크루에 붙이는 경우(현재 동작): 규칙을 건드리지 않는다 — 2단계에서 "항상 새 크루"로 바뀔 부분
+    // 같은 이름의 크루가 이미 있어도 붙이지 않고 새 크루로 설치, 기존 크루 규칙은 그대로
     fs.mkdirSync(path.join(d, 'projects', 'CZ'), { recursive: true });
     const zip2 = path.join(d, 'in2.zip'); await makeZip(zip2, 'CZ', false);
-    const imp2 = await rawReq(s.p, 'POST', '/api/rooms/import', { body: fs.readFileSync(zip2), headers: { 'Content-Type': 'application/zip' }, cookie: s.cookie });
-    ok('C5.attach', imp2.status === 200 && imp2.json.crewCreated === false && (await s.api('GET', '/api/perm')).json.rules.some((r) => r.crew === 'CZ'), '기존 크루에 붙이면 기존 규칙 유지 (현재 동작, 2단계에서 항상 새 크루로 바뀜)');
+    const imp2 = await importZip(zip2);
+    const nf2 = String(imp2.json.crewFolder || '');
+    ok('C5.attach', imp2.status === 200 && /^crew-/.test(nf2) && nf2 !== 'CZ' && nf2 !== nf && (await s.api('GET', '/api/perm')).json.rules.some((r) => r.crew === 'CZ'), `같은 이름(CZ)이 있어도 새 크루(${nf2})로 설치, 기존 CZ 규칙 유지`);
     await s.stop(); }
 
   // ---------- restore-backup 보안 ----------

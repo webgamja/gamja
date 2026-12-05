@@ -60,7 +60,7 @@ fs.chmodSync(FAKE, 0o755);
 
 async function startServer(dir, env = {}) {
   const p = port++;
-  const child = spawn(process.execPath, [SERVER], { cwd: dir, env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(p), APP_PASSWORD: PW, DATA_DIR: path.join(dir, 'data'), PROJECTS_DIR: path.join(dir, 'projects'), GAMJA_NO_MIGRATE: '1', CLAUDE_BIN: FAKE, FAKE_LOG: path.join(dir, 'fake.log'), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [SERVER], { cwd: dir, env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(p), APP_PASSWORD: PW, DATA_DIR: path.join(dir, 'data'), PROJECTS_DIR: path.join(dir, 'projects'), GAMJA_NO_MIGRATE: '1', CLAUDE_BIN: FAKE, GAMJA_HOME: '', ALLOWED_TOOLS: '', CODEX_HOME: path.join(dir, 'codex'), CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), CLAUDE_CODE_OAUTH_TOKEN: 'fake-test-token', FAKE_LOG: path.join(dir, 'fake.log'), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   for (let i = 0; i < 50; i++) { try { await rawReq(p, 'GET', '/api/me'); break; } catch { await sleep(200); } }
   const lg = await rawReq(p, 'POST', '/api/login', { body: { password: PW } });
   const cookie = String((lg.headers['set-cookie'] || [])[0] || '').split(';')[0];

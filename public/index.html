@@ -142,7 +142,7 @@
       <h2 id="viewTitle"></h2>
       <button id="viewDownload" class="icon-btn" title="다운로드" aria-label="다운로드">⬇</button>
     </header>
-    <iframe id="viewFrame" class="view-frame" title="결과물" sandbox="allow-scripts allow-forms allow-popups allow-modals"></iframe>
+    <iframe id="viewFrame" class="view-frame" title="결과물" sandbox="allow-scripts allow-forms allow-popups allow-modals" allow="fullscreen" allowfullscreen></iframe>
   </section>
 
   <!-- 🏠 홈 화면: 크루 목록 · 크루 설정 · 크루 추가 -->
@@ -378,6 +378,15 @@
     <div id="ghBody" class="settings-body"></div>
   </section>
 
+  <!-- 📣 게시 계정 (유튜브·인스타) -->
+  <section id="socialPanel" class="settings ui hidden">
+    <header class="settings-bar">
+      <button id="socialBack" class="icon-btn" title="닫기">←</button>
+      <h2 id="socialTitle"></h2>
+    </header>
+    <div id="socialBody" class="settings-body"></div>
+  </section>
+
   <!-- 📤 크루 공유 카드 -->
   <section id="sharePanel" class="settings ui hidden">
     <header class="settings-bar">
@@ -397,13 +406,45 @@
       <h1 id="settingsHead" class="ui-title">더보기</h1>
 
       <!-- 설정 목록: 항목을 누르면 그 화면이 열린다. 바꾸는 즉시 저장돼요 -->
+      <!-- 묶음 제목과 글은 app.js가 i18n 키(more.*)로 넣는다 -->
       <div id="setList">
+        <h3 id="gSelfH"></h3>
+        <div class="set-group">
         <button class="set-row" data-page="me"><span class="pick-icon">👤</span><span><b>나에 대해</b><small>호칭, 답변 스타일</small></span><i>›</i></button>
         <button class="set-row" data-page="ai"><span class="pick-icon">🤖</span><span><b>AI</b><small>Claude Code, Codex CLI</small></span><i>›</i></button>
-        <button class="set-row" data-page="look"><span class="pick-icon">🖥</span><span><b>화면 및 언어 설정</b><small>테마, 화면 언어</small></span><i>›</i></button>
-        <button class="set-row" data-page="security"><span class="pick-icon">🔒</span><span><b>보안</b><small>비밀번호, 로그아웃</small></span><i>›</i></button>
-        <button class="set-row" data-page="connect"><span class="pick-icon">🌐</span><span><b>연결</b><small>외부 접속 주소, GitHub, 다른 폰에 설치</small></span><i>›</i></button>
         <button class="set-row" data-page="tools"><span class="pick-icon">🛠</span><span><b>도구 상자</b><small>크루가 문서·그림·영상·소리를 만드는 도구</small></span><i>›</i></button>
+        <button class="set-row" data-page="sched"><span class="pick-icon">⏰</span><span><b id="schedRowTitle"></b><small id="schedRowSub"></small></span><i>›</i></button>
+        </div>
+        <h3 id="gConsoleH"></h3>
+        <div class="set-group">
+        <button class="set-row" data-page="theme"><span class="pick-icon">🌓</span><span><b id="themeRowTitle"></b><small id="themeRowSub"></small></span><i>›</i></button>
+        <button class="set-row" data-page="lang"><span class="pick-icon">🌐</span><span><b data-no-i18n id="langRowTitle"></b><small id="langRowSub"></small></span><i>›</i></button>
+        </div>
+        <h3 id="gLinkedH"></h3>
+        <div class="set-group">
+        <button id="ghBtn" class="set-row"><span class="pick-icon">🐙</span><span><b>GitHub 연결 (기록 보관)</b><small>크루가 일한 결과를 내 GitHub 비공개 저장소에 자동으로 기록해요</small></span><i>›</i></button>
+        <button id="ytBtn" class="set-row" data-soc-only="youtube"><span class="pick-icon">▶️</span><span><b id="ytRowTitle"></b><small id="ytRowSub"></small></span><i>›</i></button>
+        <button id="igBtn" class="set-row" data-soc-only="instagram"><span class="pick-icon">📸</span><span><b id="igRowTitle"></b><small id="igRowSub"></small></span><i>›</i></button>
+        </div>
+        <h3 id="gAccessH"></h3>
+        <div class="set-group">
+        <button id="tunnelBtn" class="set-row"><span class="pick-icon">🌐</span><span><b id="extRowTitle">외부 접속</b><small id="extRowSub">같은 와이파이의 다른 기기에서 접속해요</small></span><i>›</i></button>
+        <button id="sslBtn" class="set-row"><span class="pick-icon">🔒</span><span><b>SSL Connect</b><small>인터넷에 공개되는 https 주소를 만들어요 (암호 필요)</small></span><i>›</i></button>
+        </div>
+        <h3 id="gSecurityH"></h3>
+        <div class="set-group">
+        <button class="set-row" data-page="security"><span class="pick-icon">🔑</span><span><b id="pwRowTitle"></b><small id="pwRowSub"></small></span><i>›</i></button>
+        <button id="logoutBtn" class="set-row"><span class="pick-icon">🚪</span><span><b id="logoutRowTitle"></b><small id="logoutRowSub"></small></span><i>›</i></button>
+        </div>
+        <h3 id="gEtcH"></h3>
+        <div class="set-group">
+        <button class="set-row" data-page="info"><span class="pick-icon">ℹ️</span><span><b id="infoRowTitle"></b><small id="infoRowSub"></small></span><i>›</i></button>
+        </div>
+      </div>
+
+      <!-- 모든 방의 예약된 일 (app.js의 renderAllSched가 그린다) -->
+      <div id="page-sched" class="set-page hidden" data-title="⏰ 예약된 일">
+        <div id="allSchedBody"></div>
       </div>
 
       <div id="page-me" class="set-page hidden" data-title="👤 나에 대해">
@@ -495,14 +536,16 @@
       <div id="cxBrainBox" data-no-i18n></div>
       </div>
 
-      <div id="page-look" class="set-page hidden" data-title="🖥 화면 및 언어 설정">
+      <div id="page-theme" class="set-page hidden" data-title="🌓 화면 테마 설정">
       <h3>🌓 테마</h3>
       <div class="radio-list seg">
         <label><input type="radio" name="theme" value="auto"> 폰 설정 따르기</label>
         <label><input type="radio" name="theme" value="light"> ☀️ 밝게</label>
         <label><input type="radio" name="theme" value="dark"> 🌙 어둡게</label>
       </div>
+      </div>
       <!-- 언어: 고르면 새로고침돼서 바뀐다 -->
+      <div id="page-lang" class="set-page hidden" data-title="🌐 언어 설정 / Language">
       <div data-no-i18n>
         <h3>🌐 화면 언어 / Language</h3>
         <div class="radio-list seg">
@@ -524,7 +567,7 @@
         <div id="permBody"></div>
       </div>
 
-      <div id="page-security" class="set-page hidden" data-title="🔒 보안">
+      <div id="page-security" class="set-page hidden" data-title="🔑 비밀번호 변경">
       <h3>🔒 로그인 비밀번호</h3>
       <label id="pwCurRow">현재 비밀번호
         <input id="pwCur" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false">
@@ -538,27 +581,10 @@
       <button id="pwGen" class="settings-ghost" type="button">🎲 안전한 비밀번호 만들기</button>
       <p class="settings-note">영문, 숫자, . _ - @ # % + = : , / ^ ! 만 쓸 수 있어요 (8~64자). 바꾸면 <b>모든 기기가 로그아웃</b>돼요. 감자 앱은 알아서 다시 로그인해요.</p>
       <button id="pwSave" class="settings-save" type="button">비밀번호 바꾸기</button>
-
-      <h3>로그아웃</h3>
-      <button id="logoutBtn" class="settings-ghost" type="button">이 기기에서 로그아웃</button>
       </div>
 
-      <div id="page-connect" class="set-page hidden" data-title="🌐 연결">
-      <button id="tunnelBtn" class="set-row"><span class="pick-icon">🌐</span><span><b id="extRowTitle">외부 접속</b><small id="extRowSub">같은 와이파이의 다른 기기에서 접속해요</small></span><i>›</i></button>
-      <button id="sslBtn" class="set-row"><span class="pick-icon">🔒</span><span><b>SSL Connect</b><small>인터넷에 공개되는 https 주소를 만들어요 (암호 필요)</small></span><i>›</i></button>
-      <button id="ghBtn" class="set-row"><span class="pick-icon">🐙</span><span><b>GitHub 연결 (기록 보관)</b><small>크루가 일한 결과를 내 GitHub 비공개 저장소에 자동으로 기록해요</small></span><i>›</i></button>
-      <button id="installBtn" class="set-row"><span class="pick-icon">📦</span><span><b id="installRowTitle">다른 폰에 감자 설치</b><small id="installRowSub">QR을 찍어 새 폰에 감자를 내려받아요</small></span><i>›</i></button>
-      </div>
-
-      <!-- 설정 목록(연결) 바로 아래에 이어서 보이는 것들: 감자 앱, 정보, 업데이트 기록, 문제가 생겼을 때. 하위 화면을 열면 숨겨진다 -->
-      <div id="setInfo">
-      <!-- 감자 앱 안에서 열었을 때만 보인다 (앱이 알려 주는 정보와 기능) -->
-      <div id="appGroup" class="hidden">
-        <h3>🥔 감자 앱</h3>
-        <button id="appBattery" class="set-row"><span class="pick-icon">🔋</span><span><b>배터리 설정</b><small>화면이 꺼져도 감자알이 계속 돌게 해요</small></span><i>›</i></button>
-        <button id="appLicense" class="set-row"><span class="pick-icon">⚖️</span><span><b>오픈소스 라이선스</b><small>감자가 사용하는 오픈소스 목록</small></span><i>›</i></button>
-      </div>
-
+      <!-- 정보: 더보기 맨 아래 "정보" 줄을 누르면 열린다. 배터리 설정·오픈소스 라이선스는 감자 앱 화면에 있어서 콘솔에서는 뺐다 -->
+      <div id="page-info" class="set-page hidden" data-title="ℹ️ 정보">
       <h3>ℹ️ 정보</h3>
       <!-- 지금 로그인 상태: 감자(이 화면)와 Claude 계정은 서로 다른 로그인이에요 -->
       <div id="acctCard">

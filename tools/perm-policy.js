@@ -85,14 +85,24 @@ const outsideArg = (a) => /^(\/|~|\$)/.test(a) || /(^|\/)\.\.(\/|$)/.test(a);
 const harmlessOut = (a) => a === '/dev/null' || (/^\/tmp\/[^$~]+$/.test(a) && !/(^|\/)\.\.(\/|$)/.test(a));
 const outsideWrite = (a) => outsideArg(a) && !harmlessOut(a);
 
-// 글을 다른 프로그램으로 실행할 수 있는 말: 이런 말이 있으면 따옴표 안의 >도 진짜 리다이렉트일 수 있어서 예전처럼 그대로 검사한다
-const RUNS_TEXT = /(^|[\s;&|(`'"=])(eval|exec|source|\.|sh|bash|zsh|dash|ksh|csh|fish|xargs|sudo|su|env|nohup|watch|timeout|time|script|ssh|awk|gawk|mawk|sed|perl|ruby|php|lua|tclsh|deno|bun|node|nodejs|python[\d.]*|sqlite3)(?=$|[\s;&|)`'"])/;
+// 글을 셸 명령으로 다시 실행할 수 있는 말: 이런 말이 있으면 따옴표 안의 >도 진짜 리다이렉트일 수 있어서 예전처럼 그대로 검사한다.
+// node·python·perl 같은 언어의 따옴표 안 코드는 셸이 아니라서 > 가 비교·정규식·화살표 함수(=>)일 뿐이다. 그래서 여기서 뺐다
+// (그 코드가 파일을 쓰려면 > 가 아니라 언어의 파일 함수를 쓰므로, 이 검사로 막을 수 있는 것도 아니었다)
+const RUNS_TEXT = /(^|[\s;&|(`'"=])(eval|exec|source|\.|sh|bash|zsh|dash|ksh|csh|fish|xargs|sudo|su|env|nohup|watch|timeout|time|script|ssh|awk|gawk|mawk|sed)(?=$|[\s;&|)`'"])/;
 // /dev/null(버리는 곳)과 /tmp 안(임시 폴더, ..이 없을 때)으로 쓰는 건 작업 폴더 밖으로 치지 않는다
-const OLD_REDIRECT = />>?\s*(?!\/dev\/null\b)(?!\/tmp\/(?![^\s;&|]*\.\.)[^\s;&|'"<>]+)(\/|~|\$|\.\.\/)/;
 const OUT_TARGET = /^\s*['"]?(?!\/dev\/null\b)(?!\/tmp\/(?![^\s;&|]*\.\.)[^\s;&|'"<>]+)(\/|~|\$|\.\.\/)/;
+// > 뒤의 대상이 작업 폴더 밖인지 (자기 작업 폴더를 전체 경로로 쓴 것은 안으로 본다)
+function badTarget(rest, cwd) {
+  if (!OUT_TARGET.test(rest)) return false;
+  const m = rest.match(/^\s*['"]?([^\s;&|'"<>]+)/);
+  return !(m && inCwdPath(m[1], cwd));
+}
 // 작업 폴더 밖으로 가는 리다이렉트(> 또는 >>)가 있는지. 따옴표 안의 글자(문장·커밋 메시지 등)는 리다이렉트가 아니므로 건너뛴다
-function redirectsOutside(text) {
-  if (RUNS_TEXT.test(text)) return OLD_REDIRECT.test(text);
+function redirectsOutside(text, cwd = '') {
+  const strict = () => { const re = />>?/g; let m; while ((m = re.exec(text))) if (badTarget(text.slice(m.index + m[0].length), cwd)) return true; return false; };
+  const sh = maskShell(text);
+  if (!sh || RUNS_TEXT.test(sh.masked)) return strict();
+  text = sh.nobody;
   let q = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
@@ -106,28 +116,96 @@ function redirectsOutside(text) {
     if (c === '>') {
       let j = i + 1;
       if (text[j] === '>') j++;
-      if (OUT_TARGET.test(text.slice(j))) return true;
+      if (badTarget(text.slice(j), cwd)) return true;
     }
   }
-  if (q) return OLD_REDIRECT.test(text); // 따옴표가 안 닫힘: 보수적으로 예전 검사
   return false;
+}
+
+// 셸이 명령으로 실행하지 않는 글을 공백으로 바꾼 사본 두 개 (길이는 원래 글과 같다)
+//   masked: 따옴표 안 글자 + 따옴표 친 <<'끝' 본문을 지움 → 위험한 프로그램 이름, 명령 나누기 위치를 볼 때
+//   nobody: <<'끝' 본문만 지움 → 리다이렉트, 명령별 인자를 볼 때 (따옴표 친 경로도 봐야 해서)
+// 큰따옴표 안에 $( 나 ` 가 있으면(그 안은 진짜 명령) 또는 따옴표·본문이 안 닫히면 null → 원래 글 전체로 엄격하게 본다.
+// <<'끝'을 받는 줄에 sh·bash·eval 같은 말이 있으면(본문이 셸 명령) 본문을 지우지 않는다.
+// 비밀 파일·감자알 폴더 검사는 이 사본이 아니라 원래 글 전체로 한다 (node·python 코드가 그 파일을 열 수 있어서)
+function maskShell(text) {
+  const m = text.split(''), nb = text.split('');
+  let q = '', pending = null, lineStart = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q === "'") { if (c === "'") q = ''; else if (c !== '\n') m[i] = ' '; continue; }
+    if (q === '"') {
+      if (c === '\\') { if (text[i + 1] !== '\n') { m[i] = ' '; m[i + 1] = ' '; } i++; continue; }
+      if (c === '`' || (c === '$' && text[i + 1] === '(')) return null;
+      if (c === '"') q = ''; else if (c !== '\n') m[i] = ' ';
+      continue;
+    }
+    if (c === '\\') { i++; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (c === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
+      const h = text.slice(i).match(/^<<(-?)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\([\w.-]+))/);
+      if (h) {
+        const eol = text.indexOf('\n', i);
+        const line = text.slice(lineStart, eol < 0 ? text.length : eol);
+        if (!pending && !RUNS_TEXT.test(line)) pending = { end: h[2] || h[3] || h[4], tabs: !!h[1] };
+        else if (pending) return null; // 한 줄에 본문이 둘 이상: 엄격하게
+        i += h[0].length - 1;
+        continue;
+      }
+    }
+    if (c === '\n') {
+      lineStart = i + 1;
+      if (pending) {
+        // 본문: 끝 표시 줄까지 지운다
+        let j = i + 1, found = false;
+        while (j <= text.length) {
+          let k = text.indexOf('\n', j); if (k < 0) k = text.length;
+          const ln = text.slice(j, k);
+          if ((pending.tabs ? ln.replace(/^\t+/, '') : ln) === pending.end) { for (let x = i + 1; x < k; x++) if (text[x] !== '\n') { m[x] = ' '; nb[x] = ' '; } i = k - 1; found = true; break; }
+          j = k + 1;
+        }
+        if (!found) return null;
+        pending = null;
+      }
+    }
+  }
+  if (q || pending) return null;
+  return { masked: m.join(''), nobody: nb.join('') };
 }
 
 // 크루에게 안내한 도구 명령 "node <감자알 폴더>/tools/gamja-make.js …"인지.
 // 도구는 감자알 폴더 안에 있어서 감자알 폴더 차단에 걸리므로, 정확히 이 모양일 때만 앞부분을 예외로 둔다.
 // 뒷부분은 다른 명령을 붙이는 기호, 감자알 폴더, 작업 폴더 밖 경로가 없어야 한다 (serve의 --path 주소는 경로가 아니라 웹 주소라 허용)
-function isMakeCmd(text, guardDirs) {
+// 글에 그 폴더 경로가 들어 있는지. /root/projects/gamjaTT 같은 이름이 비슷한 다른 폴더는 감자알 폴더로 치지 않는다
+const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const mentionsDir = (text, d) => !!d && new RegExp(escRe(d) + '(?![\\w.-])').test(text);
+// 전체 경로가 작업 폴더(cwd) 안인지. 너무 넓은 폴더(/, /root)는 작업 폴더로 치지 않는다
+const inCwdPath = (a, cwd) => {
+  const c = String(cwd || '').replace(/\/+$/, '');
+  return c.split('/').filter(Boolean).length >= 2 && a.startsWith(c + '/') && !/(^|\/)\.\.(\/|$)/.test(a) && !/[~$]/.test(a);
+};
+function isMakeCmd(text, guardDirs, cwd = '') {
   const appDir = guardDirs[0];
   if (!appDir) return false;
   const prefix = `node ${appDir}/tools/gamja-make.js`;
   if (!text.startsWith(prefix)) return false;
   const rest = text.slice(prefix.length);
   if (rest && !/^\s/.test(rest)) return false;
-  if (/[;&|`<>\n\r$\\(){}*?!]/.test(rest)) return false;
-  if (guardDirs.some((d) => d && rest.includes(d))) return false;
+  // 따옴표 밖은 기존 기호를 다 막고, "…" 안은 $ ` \ 만, '…' 안은 아무것도 막지 않는다 (맡길 일 문장에 괄호·물음표가 흔해서)
+  let q = '';
+  for (const c of rest) {
+    if (q === "'") { if (c === "'") q = ''; continue; }
+    if (q === '"') { if (c === '"') q = ''; else if (/[$`\\\n\r]/.test(c)) return false; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (/[;&|`<>\n\r$\\(){}*?!]/.test(c)) return false;
+  }
+  if (q) return false; // 따옴표가 안 닫힘
+  if (guardDirs.some((d) => mentionsDir(rest, d))) return false;
   const toks = rest.trim().split(/\s+/).filter(Boolean).map(unquote);
   for (let i = 0; i < toks.length; i++) {
     if (toks[i - 1] === '--path' && /^\/[\w\-./%=&]*$/.test(toks[i]) && !/(^|\/)\.\.(\/|$)/.test(toks[i])) continue;
+    // 크루 자기 작업 폴더 안의 전체 경로는 상대 경로와 같다 (감자알 폴더는 위에서 이미 막았다)
+    if (inCwdPath(toks[i], cwd)) continue;
     if (outsideArg(toks[i])) return false;
   }
   return true;
@@ -164,18 +242,37 @@ function gitSafeAllowed(gsub, rest, seg, git, cwd) {
   }
   return read || gsub === 'push';
 }
+const WRAPPERS = new Set(["timeout", "time", "nice", "ionice", "env", "stdbuf", "command", "builtin"]);
+const WEB_URL = /\bhttps?:\/\/[^\s'"`$()<>;|&\\]+/g;
+function splitSegs(text, sh) {
+  const SEP = /&&|\|\||[;|&\n`]|\$\(|\)/g;
+  if (!sh) return text.split(SEP);
+  const out = []; let last = 0, m;
+  while ((m = SEP.exec(sh.masked))) { out.push(sh.nobody.slice(last, m.index)); last = m.index + m[0].length; }
+  out.push(sh.nobody.slice(last));
+  return out;
+}
 function tier(cmd, guardDirs = [], depth = 0, opts = {}) {
   const text = String(cmd || '').trim();
   if (!text) return { tier: 'caution', why: '' };
   if (text.length > 4000) return { tier: 'caution', why: '명령이 너무 길어요' };
   if (PUBLIC_PUSH.test(text)) return { tier: 'safe', why: '' };
-  if (PERM_SECRET.test(text)) return { tier: 'danger', why: '비밀번호·시스템 파일을 건드려요' };
-  if (isMakeCmd(text, guardDirs)) return { tier: 'safe', why: '' };
-  for (const d of guardDirs) if (d && text.includes(d)) return { tier: 'danger', why: '감자알이 쓰는 폴더를 건드려요' };
-  if (hasCriticalProg(text)) return { tier: 'danger', why: '시스템에 영향을 주는 명령이에요' };
+  // 웹 주소(https://…/etc/… 등) 안의 글자는 이 폰의 파일이 아니라서 뺀다. ..이 든 주소는 폴더 경로로 쓰일 수 있어 그대로 본다
+  if (PERM_SECRET.test(text.replace(WEB_URL, (u) => (u.includes("..") ? u : " ")))) return { tier: 'danger', why: '비밀번호·시스템 파일을 건드려요' };
+  if (isMakeCmd(text, guardDirs, opts.cwd)) return { tier: 'safe', why: '' };
+  // 감자 도구 명령인데 모양이 틀린 경우(대개 맡길 일 문장을 따옴표 없이 씀): 막되, 크루가 고쳐서 다시 실행할 수 있게 방법을 알려 준다
+  if (guardDirs[0] && text.startsWith(`node ${guardDirs[0]}/tools/gamja-make.js `)) {
+    return { tier: 'danger', why: '감자 도구 명령 모양이 맞지 않아요', fix: '감자 도구 명령의 모양이 맞지 않아 실행하지 않았어요. 위험해서 막은 게 아니라 형식 문제예요. 맡길 일·제목 같은 문장은 통째로 큰따옴표로 감싸고(예: -- "성남 날씨를 한 줄로 써서 확인 카드로 보여 주세요"), 그 안에 $ ` \\ 는 쓰지 마세요. ; | & > 로 다른 명령을 붙이지 말고, 파일은 지금 폴더 안의 상대 경로로 쓰세요. 그렇게 고쳐서 한 번 다시 실행하세요.' };
+  }
+  for (const d of guardDirs) if (mentionsDir(text, d)) return { tier: 'danger', why: '감자알이 쓰는 폴더를 건드려요' };
+  // 따옴표 안 문장·<<'끝' 본문은 명령이 아니라서 빼고 본다. 셸로 다시 실행하는 말(bash -c, eval, watch 등)이 있으면 원래 글로
+  const sh = maskShell(text);
+  const loose = sh && !RUNS_TEXT.test(sh.masked);
+  // 엄격하게 볼 때는 따옴표도 명령 경계로 본다 (watch "kill 1", sh -c 'kill 1'의 안쪽 명령)
+  if (hasCriticalProg(loose ? sh.masked : (sh ? sh.nobody : text).replace(/['"]/g, ";"))) return { tier: 'danger', why: '시스템에 영향을 주는 명령이에요' };
   if (/[`]|\$\(/.test(text) && /\$\([^)]*\b(rm|mv)\b/.test(text)) return { tier: 'caution', why: '안쪽 명령이 파일을 지워요' };
   // (위의 한 줄은 $( ) 안에 rm·mv가 숨은 경우)
-  if (redirectsOutside(text)) return { tier: 'danger', why: '작업 폴더 밖의 파일에 덮어쓰려고 했어요' };
+  if (redirectsOutside(text, opts.cwd)) return { tier: 'danger', why: '작업 폴더 밖의 파일에 덮어쓰려고 했어요' };
   // 내려받은 것을 바로 실행하는 모양 (curl … | sh, bash <(curl …))
   if (/\b(curl|wget)\b/.test(text) && (/\|\s*(sudo\s+)?(env\s+)?(ba|z|da|k)?sh\b|\|\s*(python3?|node|perl|ruby|php|source|eval)\b/.test(text) || /<\(\s*(curl|wget)\b/.test(text))) {
     return { tier: 'caution', why: '내려받은 것을 바로 실행해요' };
@@ -183,12 +280,22 @@ function tier(cmd, guardDirs = [], depth = 0, opts = {}) {
   // bash -c "문장" 한 줄 전체이면 안쪽 문장을 같은 규칙으로 다시 본다
   const bc = text.match(/^(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*\/)?(?:ba|z|da)?sh\s+(?:-[a-zA-Z]+\s+)*?-[a-zA-Z]*c\s+(['"])([\s\S]*)\1\s*$/);
   if (bc && depth < 3) return tier(bc[2], guardDirs, depth + 1, opts);
-  const segs = text.split(/&&|\|\||[;|&\n`]|\$\(|\)/).map((s) => s.trim()).filter(Boolean);
+  // 명령 나누기: 나누는 위치는 따옴표 밖에서만 찾고, 내용은 <<'끝' 본문만 뺀 글에서 가져온다
+  const segs = splitSegs(text, sh).map((s) => s.trim()).filter(Boolean);
+  const cwdN = String(opts.cwd || "").replace(/\/+$/, "");
+  // 자기 작업 폴더 안의 전체 경로는 상대 경로로 바꿔서 본다 (작업 폴더 자체는 "."이 된다)
+  const rel = (a) => (inCwdPath(a, opts.cwd) ? a.slice(cwdN.length + 1) || "." : a);
   for (const seg of segs) {
-    const tok = seg.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/, '').split(/\s+/);
+    let tok = seg.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/, '').split(/\s+/);
+    // 다른 명령을 감싸서 실행하는 말(timeout 5 …, time …, nice …, env A=1 …)은 벗기고 안쪽 명령을 본다
+    for (let n = 0; n < 4 && WRAPPERS.has((tok[0] || "").replace(/^.*\//, "")); n++) {
+      const w = tok.shift().replace(/^.*\//, "");
+      while (tok.length && (tok[0].startsWith("-") || /^[A-Za-z_]\w*=/.test(tok[0]))) tok.shift();
+      if (w === "timeout" && /^[\d.]+[smhd]?$/.test(tok[0] || "")) tok.shift();
+    }
     const prog = (tok[0] || '').replace(/^.*\//, '');
     const rest = tok.slice(1);
-    const args = rest.filter((a) => !a.startsWith('-')).map(unquote);
+    const args = rest.filter((a) => !a.startsWith('-')).map(unquote).map(rel);
     const sub = rest.find((a) => !a.startsWith('-')) || '';
     if (prog === 'curl' || prog === 'wget') {
       // 보내기(POST 등)는 같은 폰(127.0.0.1·localhost)으로 가도 묻는다: 감자알의 관리 기능(되돌리기 등)을 부를 수 있어서
